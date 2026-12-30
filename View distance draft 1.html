@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>What can I see from here?</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:#e9eef0;--ink:#14283a;--see:#e4007c}
+@media(prefers-color-scheme:dark){:root{--bg:#10202e;--ink:#e3edf2}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}
+header{padding:10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+h1{font:600 20px Georgia,serif;margin:0;width:100%}
+input,select,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--ink);border-radius:4px;padding:6px}
+#q{flex:1;min-width:140px}input[type=number]{width:70px}
+#go{background:var(--see);border-color:var(--see);color:#fff}
+#map{flex:1;min-height:45vh}
+#status{padding:6px 10px}
+#list{max-height:25vh;overflow:auto;margin:0;padding:0 10px;list-style:none}
+#list li{border-top:1px solid #8886;padding:6px 0;cursor:pointer}
+</style></head><body>
+<header>
+<h1>What can I see from here?</h1>
+<input id="q" placeholder="Search a town or mountain"><button id="find">Search</button><button id="me">My location</button>
+<label>Eye height <input id="eye" type="number" value="2" min="0"> m</label>
+<label>Range <select id="range"><option>25</option><option selected>50</option><option>100</option><option>200</option></select> km</label>
+<button id="go">Show view</button>
+</header>
+<div id="map"></div>
+<div id="status" role="status">Tap the map to choose where you’re standing.</div>
+<ul id="list"></ul>
+<script>
+const $=id=>document.getElementById(id),RE=6371000,K=0.13,RAD=Math.PI/180;
+const map=L.map('map').setView([-36.86,147.28],10);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',{attribution:'Map: Esri. Elevation: Terrain Tiles (Mapzen/AWS). Peaks: OpenStreetMap',maxZoom:18}).addTo(map);
+const marks=L.layerGroup().addTo(map);
+let spot,pin,overlay,run=0;
+const say=t=>$('status').textContent=t;
+function choose(ll){spot=ll.wrap();if(pin)pin.remove();pin=L.circleMarker(ll,{radius:8,color:'#fff',fillColor:'#14283a',fillOpacity:1}).addTo(map);say('Spot chosen. Press “Show view”.')}
+map.on('click',e=>choose(e.latlng));
+$('find').onclick=async()=>{
+ try{const r=await(await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+encodeURIComponent($('q').value))).json();
+ if(!r.results)return say('No match. Try a nearby town, then tap the summit.');
+ const p=r.results[0],ll=L.latLng(p.latitude,p.longitude);map.setView(ll,12);choose(ll)}catch{say('Search failed. Check your connection.')}};
+$('me').onclick=()=>navigator.geolocation.getCurrentPosition(p=>{const ll=L.latLng(p.coords.latitude,p.coords.longitude);map.setView(ll,12);choose(ll)},()=>say('Location unavailable. Allow it for this page, or tap the map.'));
+$('q').onkeydown=e=>{if(e.key==='Enter')$('find').click()};
+
+// Web Mercator pixel coordinates at zoom z
+const px=(lon,z)=>(lon+180)/360*256*2**z;
+const py=(lat,z)=>(1-Math.asinh(Math.tan(lat*RAD))/Math.PI)/2*256*2**z;
+const unpx=(x,z)=>x/(256*2**z)*360-180;
+const unpy=(y,z)=>Math.atan(Math.sinh(Math.PI*(1-2*y/(256*2**z))))/RAD;
+// great-circle destination
+function dest(lat,lon,brg,d){const a=d/RE,p=lat*RAD,s=Math.sin(p)*Math.cos(a)+Math.cos(p)*Math.sin(a)*Math.cos(brg);
+ return[Math.asin(s)/RAD,lon+Math.atan2(Math.sin(brg)*Math.sin(a)*Math.cos(p),Math.cos(a)-Math.sin(p)*s)/RAD]}
+
+async function loadDEM(lat,lon,R){
+ const circ=40075016*Math.cos(lat*RAD);let z=12;while(z>3&&2*R/(circ/2**z)>9)z--;
+ const n=2**z,dLat=R/111000,dLon=dLat/Math.cos(lat*RAD);
+ const x0=Math.floor(px(lon-dLon,z)/256),x1=Math.floor(px(lon+dLon,z)/256);
+ const y0=Math.max(0,Math.floor(py(Math.min(85,lat+dLat),z)/256)),y1=Math.min(n-1,Math.floor(py(Math.max(-85,lat-dLat),z)/256));
+ const c=document.createElement('canvas');c.width=(x1-x0+1)*256;c.height=(y1-y0+1)*256;
+ const g=c.getContext('2d',{willReadFrequently:true});let failed=0,total=0;const jobs=[];
+ for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++){total++;jobs.push(new Promise(done=>{const i=new Image();i.crossOrigin='anonymous';
+  i.onload=()=>{g.drawImage(i,(x-x0)*256,(y-y0)*256);done()};i.onerror=()=>{failed++;done()};
+  i.src=`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${((x%n)+n)%n}/${y}.png`}))}
+ await Promise.all(jobs);
+ if(failed)throw Error(`${failed} of ${total} elevation tiles didn’t load. Try again.`);
+ const d=g.getImageData(0,0,c.width,c.height).data,h=new Float32Array(c.width*c.height);
+ for(let i=0;i<h.length;i++)h[i]=d[4*i]*256+d[4*i+1]+d[4*i+2]/256-32768;
+ const ox=x0*256,oy=y0*256,w=c.width,ht=c.height;
+ const at=(la,lo)=>{const x=Math.floor(px(lo,z))-ox,y=Math.floor(py(la,z))-oy;return x<0||y<0||x>=w||y>=ht?null:{x,y,h:Math.max(0,h[y*w+x])}};
+ return{at,w,ht,res:circ/2**z/256,bounds:[[unpy(oy+ht,z),unpx(ox,z)],[unpy(oy,z),unpx(ox+w,z)]]}
+}
+// apparent slope, allowing for curvature and refraction
+const slope=(h,h0,d)=>(h-h0-d*d*(1-K)/(2*RE))/d;
+
+$('go').onclick=async()=>{
+ if(!spot)return say('Tap the map first.');
+ const id=++run,R=$('range').value*1000,{lat,lng}=spot;
+ marks.clearLayers();$('list').innerHTML='';if(overlay)overlay.remove();
+ $('go').disabled=true;say('Loading terrain…');
+ try{
+  const dem=await loadDEM(lat,lng,R),h0=dem.at(lat,lng).h+Math.max(0,+$('eye').value);
+  say('Calculating what’s visible…');await new Promise(r=>setTimeout(r,30));
+  const c=document.createElement('canvas');c.width=dem.w;c.height=dem.ht;const g=c.getContext('2d');g.fillStyle='#e4007c';
+  const rays=Math.min(6000,Math.ceil(2*Math.PI*R/dem.res)),step=dem.res;
+  for(let i=0;i<rays;i++){let max=-Infinity;const b=i/rays*2*Math.PI;
+   for(let d=step;d<=R;d+=step){const s=dem.at(...dest(lat,lng,b,d));if(!s)break;const a=slope(s.h,h0,d);if(a>=max){max=a;g.fillRect(s.x,s.y,1.5,1.5)}}}
+  overlay=L.imageOverlay(c.toDataURL(),dem.bounds,{opacity:.5}).addTo(map);
+  map.fitBounds(L.latLng(lat,lng).toBounds(R*2));
+  say(`Pink is visible from ${Math.round(h0)} m. Finding peaks…`);
+  await peaks(dem,lat,lng,h0,R,id);
+ }catch(e){say(e.message)}
+ $('go').disabled=false;
+};
+
+async function peaks(dem,lat,lng,h0,R,id){
+ let data;
+ try{const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:`[out:json][timeout:60];node[natural=peak][name](around:${R},${lat},${lng});out;`})});
+  if(!r.ok)throw 0;data=await r.json()}catch{return say('Pink areas are visible. The peak names service is busy, so try again shortly.')}
+ if(id!==run)return;
+ const seen=[];
+ for(const p of data.elements){
+  const lon=lng+((p.lon-lng+540)%360-180),p1=lat*RAD,p2=p.lat*RAD,dl=(lon-lng)*RAD;
+  const d=2*RE*Math.asin(Math.sqrt(Math.sin((p2-p1)/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2));
+  const t=dem.at(p.lat,lon);if(!t||d<200)continue;
+  const b=Math.atan2(Math.sin(dl)*Math.cos(p2),Math.cos(p1)*Math.sin(p2)-Math.sin(p1)*Math.cos(p2)*Math.cos(dl));
+  const h=Math.max(t.h,parseFloat(p.tags.ele)||0),target=slope(h,h0,d);
+  let ok=true;
+  for(let x=dem.res;x<d-2*dem.res;x+=dem.res){const s=dem.at(...dest(lat,lng,b,x));if(s&&slope(s.h,h0,x)>target){ok=false;break}}
+  if(ok)seen.push({p,lon,d,h,b:(b/RAD+360)%360});
+ }
+ seen.sort((a,b)=>a.d-b.d);
+ for(const s of seen){
+  const text=`${s.p.tags.name}: ${Math.round(s.h)} m, ${(s.d/1000).toFixed(1)} km ${['N','NE','E','SE','S','SW','W','NW'][Math.round(s.b/45)%8]} (${Math.round(s.b)}°)`;
+  const el=document.createElement('span');el.textContent=text;
+  const m=L.circleMarker([s.p.lat,s.lon],{radius:5,color:'#14283a',fillColor:'#fff',fillOpacity:1}).bindPopup(el).addTo(marks);
+  const li=document.createElement('li');li.textContent=text;li.onclick=()=>{map.panTo(m.getLatLng());m.openPopup()};$('list').append(li);
+ }
+ say(`${seen.length} named peaks visible. Pink is ground you can see from ${Math.round(h0)} m.`);
+}
+</script></body></html>
