@@ -27,6 +27,10 @@ input,select,button{font:inherit;color:inherit;background:var(--bg);border:1px s
 <label>Range <select id="range"><option>25</option><option selected>50</option><option>100</option><option>200</option></select> km</label>
 <button id="go">Show view</button>
 <label><input type="checkbox" id="angle"> Colour by viewing angle</label>
+<label>Search radius <input id="rad" type="number" value="10" min="1" max="500"> km</label>
+<label><input type="checkbox" id="sea"> Count ocean</label>
+<button id="best">Find best spot</button>
+<div id="result" style="width:100%"></div>
 <div id="key" hidden>Edge-on <i></i> Face-on<br><small>0°, 1°, 3°, 10°, 30° or more</small></div>
 </header>
 <div id="status" role="status">Tap the map to choose where you’re standing.</div>
@@ -144,4 +148,45 @@ async function peaks(dem,lat,lng,h0,R,id,look,next,fine){
  }
  say(`${seen.length} named peaks visible. Shaded ground is visible from ${Math.round(h0)} m.`);
 }
+
+// visible area in km² from one point (polar cells: distance × step × angle)
+function area(dem,p,R,rays,ds,sea){
+ const o=dem.at(p[0],p[1]);if(!o)return 0;
+ const h0=o.h+Math.max(0,+$('eye').value),dth=2*Math.PI/rays;let sum=0;
+ for(let i=0;i<rays;i++){let max=-Infinity;
+  for(let d=ds;d<=R;d+=ds){const s=dem.at(...dest(p[0],p[1],i*dth,d));if(!s)break;const a=slope(s.h,h0,d);
+   if(a>=max){max=a;if(sea||s.h>0)sum+=d*ds*dth}}}
+ return sum/1e6}
+
+// offset a point by metres north and east
+const shift=(p,n,e)=>[p[0]+n/111195,p[1]+e/(111195*Math.cos(p[0]*RAD))];
+
+$('best').onclick=async()=>{
+ if(!spot)return say('Tap the map to set the centre of your search.');
+ const S=Math.min(500,Math.max(1,+$('rad').value||10))*1000,R=$('range').value*1000,sea=$('sea').checked,c=[spot.lat,spot.lng];
+ $('best').disabled=$('go').disabled=true;$('result').textContent='';
+ try{
+  say('Loading terrain…');
+  const dem=await loadDEM(c[0],c[1],S+R),gap=Math.max(S/9,dem.res),inside=p=>map.distance(p,c)<=S;
+  // coarse candidates: the highest point in each grid cell
+  let pts=[];
+  for(let n=-S;n<=S;n+=gap)for(let e=-S;e<=S;e+=gap){let top=null,th=-1;
+   for(let dn=-gap/2;dn<gap/2;dn+=dem.res)for(let de=-gap/2;de<gap/2;de+=dem.res){const p=shift(c,n+dn,e+de),q=dem.at(...p);if(q&&q.h>th&&inside(p)){th=q.h;top=p}}
+   if(top)pts.push(top)}
+  const rank=async(list,rays,ds,label)=>{const out=[];let t=Date.now();
+   for(let i=0;i<list.length;i++){out.push({p:list[i],a:area(dem,list[i],R,rays,ds,sea)});
+    if(Date.now()-t>200){say(`${label}: ${i+1} of ${list.length}`);await new Promise(r=>setTimeout(r));t=Date.now()}}
+   return out.sort((a,b)=>b.a-a.a)};
+  const around=(list,k,step)=>list.flatMap(({p})=>{const o=[];for(let i=-k;i<=k;i++)for(let j=-k;j<=k;j++){const q=shift(p,i*step,j*step);if(inside(q))o.push(q)}return o});
+  let top=await rank(pts,72,Math.max(dem.res*3,R/250),'Pass 1 of 3');
+  top=await rank([...top.slice(0,8).map(t=>t.p),...around(top.slice(0,8),2,gap/5)],180,Math.max(dem.res*2,R/500),'Pass 2 of 3');
+  top=await rank([...top.slice(0,4).map(t=>t.p),...around(top.slice(0,4),2,Math.max(dem.res,gap/20))],360,dem.res,'Pass 3 of 3');
+  if(!top[0]||!top[0].a)throw Error('No visible area found. Try ticking “Count ocean” or moving the centre.');
+  const best=top[0];
+  choose(L.latLng(best.p));
+  $('result').textContent=`Best spot: ${best.p[0].toFixed(5)}, ${best.p[1].toFixed(5)}. About ${Math.round(best.a).toLocaleString()} km² visible ${sea?'including':'excluding'} ocean.`;
+  await $('go').onclick();
+ }catch(e){say(e.message)}
+ $('best').disabled=$('go').disabled=false;
+};
 </script></body></html>
