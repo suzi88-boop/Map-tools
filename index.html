@@ -19,6 +19,12 @@ input,select,button{font:inherit;color:inherit;background:var(--bg);border:1px s
 #list{max-height:25vh;overflow:auto;margin:0;padding:0 10px;list-style:none}
 #list li{border-top:1px solid #8886;padding:6px 0;cursor:pointer}
 #key{width:100%}#key i{display:inline-block;width:50%;height:10px;background:linear-gradient(90deg,#ffe93b,#ff9800,#e4007c,#7b1fa2,#14146e)}
+.full{position:fixed;inset:0;z-index:2000;background:#0b1d2c;color:#fff}
+.full[hidden]{display:none}
+.full>button{position:absolute;right:10px;top:calc(env(safe-area-inset-top,0px) + 10px);z-index:2;background:#14283a;color:#fff;border-color:#fff}
+#scroll{height:100%;overflow:auto;display:flex;align-items:center}#scroll canvas{flex:none}
+#cam,#pins{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}#pins{touch-action:none}
+#tip{position:absolute;bottom:30px;left:10px;right:10px;text-align:center;text-shadow:0 1px 3px #000;pointer-events:none}
 </style></head><body>
 <header>
 <h1>What can I see from here?</h1>
@@ -30,24 +36,27 @@ input,select,button{font:inherit;color:inherit;background:var(--bg);border:1px s
 <label>Search radius <input id="rad" type="number" value="10" min="1" max="500"> km</label>
 <label><input type="checkbox" id="sea"> Count ocean</label>
 <button id="best">Find best spot</button>
+<button id="pano">Panorama</button><button id="ar">AR</button>
 <div id="result" style="width:100%"></div>
 <div id="key" hidden>Edge-on <i></i> Face-on<br><small>0°, 1°, 3°, 10°, 30° or more</small></div>
 </header>
 <div id="status" role="status">Tap the map to choose where you’re standing.</div>
 <div id="map"></div>
 <ul id="list"></ul>
+<div class="full" id="panoBox" hidden><button id="panoClose">Close</button><div id="scroll"><canvas id="sky"></canvas></div></div>
+<div class="full" id="arBox" hidden><video id="cam" autoplay playsinline muted></video><canvas id="pins"></canvas><div id="tip"></div><button id="arClose">Close</button></div>
 <script>
 const $=id=>document.getElementById(id),RE=6371000,K=0.13,RAD=Math.PI/180;
 const map=L.map('map').setView([-36.86,147.28],10);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',{attribution:'Map: Esri. Elevation: Terrain Tiles (Mapzen/AWS). Peaks: OpenStreetMap',maxZoom:18}).addTo(map);
 const marks=L.layerGroup().addTo(map);
-let spot,pin,overlay,images,run=0;
+let gps=false,view=null,spot,pin,overlay,images,run=0;
 const STOPS=[[0,[255,233,59]],[1,[255,152,0]],[3,[228,0,124]],[10,[123,31,162]],[30,[20,20,110]]];
 function colour(deg){let i=1;while(i<STOPS.length-1&&deg>STOPS[i][0])i++;const[a,p]=STOPS[i-1],[b,q]=STOPS[i],t=Math.min(1,Math.max(0,(deg-a)/(b-a)));return`rgb(${p.map((v,j)=>Math.round(v+(q[j]-v)*t))})`}
 function paint(){$('key').hidden=!$('angle').checked;if(overlay){overlay.setUrl(images[+$('angle').checked]);overlay.setOpacity($('angle').checked?.8:.5)}}
 $('angle').onchange=paint;
 const say=t=>$('status').textContent=t;
-function choose(ll){spot=ll.wrap();if(pin)pin.remove();pin=L.circleMarker(ll,{radius:8,color:'#fff',fillColor:'#14283a',fillOpacity:1}).addTo(map);say('Spot chosen. Press “Show view”.')}
+function choose(ll,exact){gps=!!exact;view=null;spot=ll.wrap();if(pin)pin.remove();pin=L.circleMarker(ll,{radius:8,color:'#fff',fillColor:'#14283a',fillOpacity:1}).addTo(map);say('Spot chosen. Press “Show view”.')}
 map.on('click',e=>choose(e.latlng));
 $('find').onclick=async()=>{
  const q=$('q').value.trim().replace(/^mt\.?\s+/i,'Mount ');if(!q)return say('Type a place name first.');
@@ -56,7 +65,7 @@ $('find').onclick=async()=>{
  const f=(await r.json()).features[0];
  if(!f)return say('No match. Check the spelling, or tap the map.');
  const[lon,lat]=f.geometry.coordinates,ll=L.latLng(lat,lon);map.setView(ll,12);choose(ll);say(`Found ${f.properties.name}. Press “Show view”.`)}catch{say('Search failed. Try again, or tap the map.')}};
-$('me').onclick=()=>navigator.geolocation.getCurrentPosition(p=>{const ll=L.latLng(p.coords.latitude,p.coords.longitude);map.setView(ll,12);choose(ll)},()=>say('Location unavailable. Allow it for this page, or tap the map.'));
+$('me').onclick=()=>navigator.geolocation.getCurrentPosition(p=>{const ll=L.latLng(p.coords.latitude,p.coords.longitude);map.setView(ll,12);choose(ll,true)},()=>say('Location unavailable. Allow it for this page, or tap the map.'));
 $('q').onkeydown=e=>{if(e.key==='Enter')$('find').click()};
 
 // Web Mercator pixel coordinates at zoom z
@@ -97,10 +106,10 @@ $('go').onclick=async()=>{
  marks.clearLayers();$('list').innerHTML='';if(overlay){overlay.remove();overlay=null}
  $('go').disabled=true;say('Loading terrain…');
  try{
-  // snap to a mapped summit within 400 m and use its surveyed height
-  try{const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:`[out:json][timeout:15];node[natural=peak](around:400,${lat},${lng});out;`}),signal:AbortSignal.timeout(20000)});
+  // snap to a mapped summit within 800 m and use its surveyed height
+  try{const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:`[out:json][timeout:15];node[natural=peak](around:${gps?50:800},${lat},${lng});out;`}),signal:AbortSignal.timeout(20000)});
    const near=(await r.json()).elements.filter(p=>parseFloat(p.tags.ele));
-   const away=p=>Math.hypot(p.lat-lat,(p.lon-lng)*Math.cos(lat*RAD));near.sort((a,b)=>away(a)-away(b));
+   near.sort((a,b)=>parseFloat(b.tags.ele)-parseFloat(a.tags.ele));
    if(near[0]){({lat,lon:lng}=near[0]);ele=parseFloat(near[0].tags.ele);name=near[0].tags.name||'the summit';pin.setLatLng([lat,lng])}}catch{}
   const dem=await loadDEM(lat,lng,R),fine=await loadDEM(lat,lng,4000),h0=(ele||fine.at(lat,lng).h)+Math.max(0,+$('eye').value);
   // finer terrain for the first 3 km
@@ -117,6 +126,7 @@ $('go').onclick=async()=>{
   images=[c.toDataURL(),c2.toDataURL()];overlay=L.imageOverlay(images[0],dem.bounds).addTo(map);paint();
   map.fitBounds(L.latLng(lat,lng).toBounds(R*2));
   say(`Shaded ground is visible from ${Math.round(h0)} m. Finding peaks…`);
+  view={look,next,h0,R,first:fine.res,seen:[]};
   await peaks(dem,lat,lng,h0,R,id,look,next,fine);
   if(name&&id===run)say(`Viewing from ${name}. `+$('status').textContent);
  }catch(e){say(e.message)}
@@ -140,6 +150,8 @@ async function peaks(dem,lat,lng,h0,R,id,look,next,fine){
   if(ok)seen.push({p,lon,d,h,b:(b/RAD+360)%360});
  }
  seen.sort((a,b)=>a.d-b.d);
+ for(const p of seen)p.a=Math.atan(slope(p.h,h0,p.d))/RAD;
+ if(view)view.seen=seen;
  for(const s of seen){
   const text=`${s.p.tags.name}: ${Math.round(s.h)} m, ${(s.d/1000).toFixed(1)} km ${['N','NE','E','SE','S','SW','W','NW'][Math.round(s.b/45)%8]} (${Math.round(s.b)}°)`;
   const el=document.createElement('span');el.textContent=text;
@@ -189,4 +201,72 @@ $('best').onclick=async()=>{
  }catch(e){say(e.message)}
  $('best').disabled=$('go').disabled=false;
 };
+
+const label=p=>`${p.p.tags.name}, ${(p.d/1000).toFixed(1)} km`;
+function panorama(){
+ const S=12,TOP=12,H=30*S,c=$('sky');c.width=360*S;c.height=H+30;const g=c.getContext('2d');
+ g.fillStyle='#bcd9ee';g.fillRect(0,0,c.width,c.height);
+ const y=a=>(TOP-a)*S;
+ for(let i=0;i<1440;i++){const b=i/1440*2*Math.PI;let max=-90;
+  for(let d=view.first;d<=view.R;d=view.next(d)){const q=view.look(b,d);if(!q)break;
+   const a=Math.atan(slope(q.h,view.h0,d))/RAD;if(a<=max)continue;
+   const t=Math.sqrt(d/view.R),sea=q.h===0;
+   g.fillStyle=`rgb(${(sea?[40,100,150]:[25,55,45]).map((v,j)=>Math.round(v+([170,195,215][j]-v)*t))})`;
+   const low=max===-90?H:y(max);g.fillRect(i*S/4,y(a),S/4,Math.max(0,low-y(a))+1);max=a}}
+ g.font='13px system-ui';const used=[];
+ for(const p of [...view.seen].sort((a,b)=>b.a-a.a)){const x=p.b*S,py=y(p.a);
+  if(used.some(u=>Math.abs(u-x)<18))continue;used.push(x);
+  g.save();g.translate(x,py-4);g.rotate(-Math.PI/3);g.fillStyle='#0b1d2c';g.fillText(label(p),4,4);g.restore();g.fillRect(x-1,py-4,2,6)}
+ g.fillStyle='#0b1d2c';g.fillRect(0,H,c.width,30);g.fillStyle='#fff';
+ ['N','NE','E','SE','S','SW','W','NW'].forEach((n,i)=>g.fillText(n,i*45*S+4,H+20));
+}
+$('pano').onclick=async()=>{
+ if(!view)return say('Press “Show view” first.');
+ say('Drawing panorama…');await new Promise(r=>setTimeout(r,30));
+ panorama();$('panoBox').hidden=false;say('Panorama ready.');
+};
+
+let stream,frame,ori,off=null,nudge=0,dragX=null;
+function onTurn(e){if(e.alpha==null)return;ori=e;
+ const h=e.webkitCompassHeading;
+ if(h!=null){if(Math.abs(e.beta)<70){const n=h+e.alpha;off=off==null?n:off+(((n-off)%360+540)%360-180)*.05}}
+ else if(e.absolute)off=0}
+function draw(){
+ frame=requestAnimationFrame(draw);
+ const c=$('pins'),v=$('cam'),W=c.clientWidth,H=c.clientHeight;c.width=W;c.height=H;
+ const g=c.getContext('2d');
+ if(!ori||off==null){$('tip').textContent='Waiting for compass. Tilt the phone down a little and turn slowly.';return}
+ $('tip').textContent='Drag sideways to line pins up with the peaks.';
+ const a=ori.alpha*RAD,b=ori.beta*RAD,q=ori.gamma*RAD,{sin,cos}=Math;
+ const X=[cos(a)*cos(q)-sin(a)*sin(b)*sin(q),sin(a)*cos(q)+cos(a)*sin(b)*sin(q),-cos(b)*sin(q)];
+ const Y=[-sin(a)*cos(b),cos(a)*cos(b),sin(b)];
+ const Z=[cos(a)*sin(q)+sin(a)*sin(b)*cos(q),sin(a)*sin(q)-cos(a)*sin(b)*cos(q),cos(b)*cos(q)];
+ const dot=(m,n)=>m[0]*n[0]+m[1]*n[1]+m[2]*n[2];
+ const scale=Math.max(W/(v.videoWidth||W),H/(v.videoHeight||H));
+ const f=Math.max(v.videoWidth||W,v.videoHeight||H)*scale/2/Math.tan(33*RAD);
+ const used=[];g.font='14px system-ui';g.textAlign='center';
+ for(const p of [...view.seen].sort((m,n)=>n.a-m.a)){
+  const az=(p.b-off-nudge)*RAD,el=p.a*RAD,P=[sin(az)*cos(el),cos(az)*cos(el),sin(el)],z=-dot(P,Z);
+  if(z<=0)continue;const x=W/2+f*dot(P,X)/z,y=H/2-f*dot(P,Y)/z;
+  if(x<0||x>W||y<60||y>H)continue;
+  const text=label(p),w=g.measureText(text).width+12,ly=y-40;
+  if(used.some(u=>Math.abs(u.x-x)<(u.w+w)/2&&Math.abs(u.y-ly)<24))continue;used.push({x,y:ly,w});
+  g.fillStyle='#fff';g.fillRect(x-1,ly,2,y-ly);
+  g.fillStyle='#14283a';g.fillRect(x-w/2,ly-20,w,22);g.fillStyle='#fff';g.fillText(text,x,ly-4);
+  g.fillStyle='#e4007c';g.beginPath();g.arc(x,y,5,0,7);g.fill()}
+}
+function stopAR(){cancelAnimationFrame(frame);stream?.getTracks().forEach(t=>t.stop());removeEventListener('deviceorientation',onTurn);removeEventListener('deviceorientationabsolute',onTurn);$('arBox').hidden=true}
+$('ar').onclick=async()=>{
+ if(!view||!view.seen.length)return say('Press “Show view” and wait for the peak list first.');
+ try{
+  if(window.DeviceOrientationEvent?.requestPermission&&await DeviceOrientationEvent.requestPermission()!=='granted')return say('Allow motion and orientation access to use AR.');
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+  $('cam').srcObject=stream;$('arBox').hidden=false;off=null;ori=null;
+  addEventListener('ondeviceorientationabsolute' in window?'deviceorientationabsolute':'deviceorientation',onTurn);draw();
+ }catch{stopAR();say('AR needs camera access. Allow it for this page and try again.')}
+};
+$('pins').onpointerdown=e=>dragX=e.clientX;
+$('pins').onpointermove=e=>{if(dragX!=null){nudge-=(e.clientX-dragX)*.1;dragX=e.clientX}};
+$('pins').onpointerup=$('pins').onpointercancel=()=>dragX=null;
+$('arClose').onclick=stopAR;$('panoClose').onclick=()=>$('panoBox').hidden=true;
 </script></body></html>
