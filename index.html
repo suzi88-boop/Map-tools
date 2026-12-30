@@ -8,7 +8,7 @@
 :root{color-scheme:light dark;--bg:#e9eef0;--ink:#14283a;--see:#e4007c}
 @media(prefers-color-scheme:dark){:root{--bg:#10202e;--ink:#e3edf2}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}
 header{padding:10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 h1{font:600 20px Georgia,serif;margin:0;width:100%}
 input,select,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--ink);border-radius:4px;padding:6px}
@@ -18,6 +18,7 @@ input,select,button{font:inherit;color:inherit;background:var(--bg);border:1px s
 #status{padding:6px 10px}
 #list{max-height:25vh;overflow:auto;margin:0;padding:0 10px;list-style:none}
 #list li{border-top:1px solid #8886;padding:6px 0;cursor:pointer}
+#key{width:100%}#key i{display:inline-block;width:50%;height:10px;background:linear-gradient(90deg,#ffe93b,#ff9800,#e4007c,#7b1fa2,#14146e)}
 </style></head><body>
 <header>
 <h1>What can I see from here?</h1>
@@ -25,23 +26,32 @@ input,select,button{font:inherit;color:inherit;background:var(--bg);border:1px s
 <label>Eye height <input id="eye" type="number" value="2" min="0"> m</label>
 <label>Range <select id="range"><option>25</option><option selected>50</option><option>100</option><option>200</option></select> km</label>
 <button id="go">Show view</button>
+<label><input type="checkbox" id="angle"> Colour by viewing angle</label>
+<div id="key" hidden>Edge-on <i></i> Face-on<br><small>0°, 1°, 3°, 10°, 30° or more</small></div>
 </header>
-<div id="map"></div>
 <div id="status" role="status">Tap the map to choose where you’re standing.</div>
+<div id="map"></div>
 <ul id="list"></ul>
 <script>
 const $=id=>document.getElementById(id),RE=6371000,K=0.13,RAD=Math.PI/180;
 const map=L.map('map').setView([-36.86,147.28],10);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',{attribution:'Map: Esri. Elevation: Terrain Tiles (Mapzen/AWS). Peaks: OpenStreetMap',maxZoom:18}).addTo(map);
 const marks=L.layerGroup().addTo(map);
-let spot,pin,overlay,run=0;
+let spot,pin,overlay,images,run=0;
+const STOPS=[[0,[255,233,59]],[1,[255,152,0]],[3,[228,0,124]],[10,[123,31,162]],[30,[20,20,110]]];
+function colour(deg){let i=1;while(i<STOPS.length-1&&deg>STOPS[i][0])i++;const[a,p]=STOPS[i-1],[b,q]=STOPS[i],t=Math.min(1,Math.max(0,(deg-a)/(b-a)));return`rgb(${p.map((v,j)=>Math.round(v+(q[j]-v)*t))})`}
+function paint(){$('key').hidden=!$('angle').checked;if(overlay){overlay.setUrl(images[+$('angle').checked]);overlay.setOpacity($('angle').checked?.8:.5)}}
+$('angle').onchange=paint;
 const say=t=>$('status').textContent=t;
 function choose(ll){spot=ll.wrap();if(pin)pin.remove();pin=L.circleMarker(ll,{radius:8,color:'#fff',fillColor:'#14283a',fillOpacity:1}).addTo(map);say('Spot chosen. Press “Show view”.')}
 map.on('click',e=>choose(e.latlng));
 $('find').onclick=async()=>{
- try{const r=await(await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+encodeURIComponent($('q').value))).json();
- if(!r.results)return say('No match. Try a nearby town, then tap the summit.');
- const p=r.results[0],ll=L.latLng(p.latitude,p.longitude);map.setView(ll,12);choose(ll)}catch{say('Search failed. Check your connection.')}};
+ const q=$('q').value.trim().replace(/^mt\.?\s+/i,'Mount ');if(!q)return say('Type a place name first.');
+ $('q').blur();say('Searching…');const c=map.getCenter().wrap();
+ try{const r=await fetch(`https://photon.komoot.io/api/?limit=1&lat=${c.lat}&lon=${c.lng}&q=${encodeURIComponent(q)}`);if(!r.ok)throw 0;
+ const f=(await r.json()).features[0];
+ if(!f)return say('No match. Check the spelling, or tap the map.');
+ const[lon,lat]=f.geometry.coordinates,ll=L.latLng(lat,lon);map.setView(ll,12);choose(ll);say(`Found ${f.properties.name}. Press “Show view”.`)}catch{say('Search failed. Try again, or tap the map.')}};
 $('me').onclick=()=>navigator.geolocation.getCurrentPosition(p=>{const ll=L.latLng(p.coords.latitude,p.coords.longitude);map.setView(ll,12);choose(ll)},()=>say('Location unavailable. Allow it for this page, or tap the map.'));
 $('q').onkeydown=e=>{if(e.key==='Enter')$('find').click()};
 
@@ -70,35 +80,49 @@ async function loadDEM(lat,lon,R){
  for(let i=0;i<h.length;i++)h[i]=d[4*i]*256+d[4*i+1]+d[4*i+2]/256-32768;
  const ox=x0*256,oy=y0*256,w=c.width,ht=c.height;
  const at=(la,lo)=>{const x=Math.floor(px(lo,z))-ox,y=Math.floor(py(la,z))-oy;return x<0||y<0||x>=w||y>=ht?null:{x,y,h:Math.max(0,h[y*w+x])}};
- return{at,w,ht,res:circ/2**z/256,bounds:[[unpy(oy+ht,z),unpx(ox,z)],[unpy(oy,z),unpx(ox+w,z)]]}
+ const z0=(x,y)=>Math.max(0,h[Math.min(ht-1,Math.max(0,y))*w+Math.min(w-1,Math.max(0,x))]),res=circ/2**z/256;
+ const grad=(x,y)=>[(z0(x+1,y)-z0(x-1,y))/(2*res),(z0(x,y-1)-z0(x,y+1))/(2*res)];
+ return{at,grad,w,ht,res:circ/2**z/256,bounds:[[unpy(oy+ht,z),unpx(ox,z)],[unpy(oy,z),unpx(ox+w,z)]]}
 }
 // apparent slope, allowing for curvature and refraction
 const slope=(h,h0,d)=>(h-h0-d*d*(1-K)/(2*RE))/d;
 
 $('go').onclick=async()=>{
  if(!spot)return say('Tap the map first.');
- const id=++run,R=$('range').value*1000,{lat,lng}=spot;
- marks.clearLayers();$('list').innerHTML='';if(overlay)overlay.remove();
+ const id=++run,R=$('range').value*1000;let{lat,lng}=spot,ele=0,name='';
+ marks.clearLayers();$('list').innerHTML='';if(overlay){overlay.remove();overlay=null}
  $('go').disabled=true;say('Loading terrain…');
  try{
-  const dem=await loadDEM(lat,lng,R),h0=dem.at(lat,lng).h+Math.max(0,+$('eye').value);
+  // snap to a mapped summit within 400 m and use its surveyed height
+  try{const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:`[out:json][timeout:15];node[natural=peak](around:400,${lat},${lng});out;`}),signal:AbortSignal.timeout(20000)});
+   const near=(await r.json()).elements.filter(p=>parseFloat(p.tags.ele));
+   const away=p=>Math.hypot(p.lat-lat,(p.lon-lng)*Math.cos(lat*RAD));near.sort((a,b)=>away(a)-away(b));
+   if(near[0]){({lat,lon:lng}=near[0]);ele=parseFloat(near[0].tags.ele);name=near[0].tags.name||'the summit';pin.setLatLng([lat,lng])}}catch{}
+  const dem=await loadDEM(lat,lng,R),fine=await loadDEM(lat,lng,4000),h0=(ele||fine.at(lat,lng).h)+Math.max(0,+$('eye').value);
+  // finer terrain for the first 3 km
+  const look=(b,d)=>{const q=dest(lat,lng,b,d),s=dem.at(...q);if(s&&d<3000){const f=fine.at(...q);if(f)s.h=f.h}return s};
+  const next=d=>d+(d<3000?fine.res:dem.res);
   say('Calculating what’s visible…');await new Promise(r=>setTimeout(r,30));
   const c=document.createElement('canvas');c.width=dem.w;c.height=dem.ht;const g=c.getContext('2d');g.fillStyle='#e4007c';
-  const rays=Math.min(6000,Math.ceil(2*Math.PI*R/dem.res)),step=dem.res;
+  const c2=document.createElement('canvas');c2.width=dem.w;c2.height=dem.ht;const g2=c2.getContext('2d');
+  const rays=Math.min(6000,Math.ceil(2*Math.PI*R/dem.res));
   for(let i=0;i<rays;i++){let max=-Infinity;const b=i/rays*2*Math.PI;
-   for(let d=step;d<=R;d+=step){const s=dem.at(...dest(lat,lng,b,d));if(!s)break;const a=slope(s.h,h0,d);if(a>=max){max=a;g.fillRect(s.x,s.y,1.5,1.5)}}}
-  overlay=L.imageOverlay(c.toDataURL(),dem.bounds,{opacity:.5}).addTo(map);
+   for(let d=fine.res;d<=R;d=next(d)){const s=look(b,d);if(!s)break;const a=slope(s.h,h0,d);if(a>=max){max=a;g.fillRect(s.x,s.y,1.5,1.5);
+    const[e,n]=dem.grad(s.x,s.y),t=(h0-s.h)/d-d*(1-K)/(2*RE),sin=(e*Math.sin(b)+n*Math.cos(b)+t)/Math.sqrt((e*e+n*n+1)*(1+t*t));
+    g2.fillStyle=colour(Math.asin(Math.max(0,Math.min(1,sin)))/RAD);g2.fillRect(s.x,s.y,1.5,1.5)}}}
+  images=[c.toDataURL(),c2.toDataURL()];overlay=L.imageOverlay(images[0],dem.bounds).addTo(map);paint();
   map.fitBounds(L.latLng(lat,lng).toBounds(R*2));
-  say(`Pink is visible from ${Math.round(h0)} m. Finding peaks…`);
-  await peaks(dem,lat,lng,h0,R,id);
+  say(`Shaded ground is visible from ${Math.round(h0)} m. Finding peaks…`);
+  await peaks(dem,lat,lng,h0,R,id,look,next,fine);
+  if(name&&id===run)say(`Viewing from ${name}. `+$('status').textContent);
  }catch(e){say(e.message)}
  $('go').disabled=false;
 };
 
-async function peaks(dem,lat,lng,h0,R,id){
+async function peaks(dem,lat,lng,h0,R,id,look,next,fine){
  let data;
  try{const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:`[out:json][timeout:60];node[natural=peak][name](around:${R},${lat},${lng});out;`})});
-  if(!r.ok)throw 0;data=await r.json()}catch{return say('Pink areas are visible. The peak names service is busy, so try again shortly.')}
+  if(!r.ok)throw 0;data=await r.json()}catch{return say('Shaded areas are visible. The peak names service is busy, so try again shortly.')}
  if(id!==run)return;
  const seen=[];
  for(const p of data.elements){
@@ -108,16 +132,16 @@ async function peaks(dem,lat,lng,h0,R,id){
   const b=Math.atan2(Math.sin(dl)*Math.cos(p2),Math.cos(p1)*Math.sin(p2)-Math.sin(p1)*Math.cos(p2)*Math.cos(dl));
   const h=Math.max(t.h,parseFloat(p.tags.ele)||0),target=slope(h,h0,d);
   let ok=true;
-  for(let x=dem.res;x<d-2*dem.res;x+=dem.res){const s=dem.at(...dest(lat,lng,b,x));if(s&&slope(s.h,h0,x)>target){ok=false;break}}
+  for(let x=fine.res;x<d-2*dem.res;x=next(x)){const s=look(b,x);if(s&&slope(s.h,h0,x)>target){ok=false;break}}
   if(ok)seen.push({p,lon,d,h,b:(b/RAD+360)%360});
  }
  seen.sort((a,b)=>a.d-b.d);
  for(const s of seen){
   const text=`${s.p.tags.name}: ${Math.round(s.h)} m, ${(s.d/1000).toFixed(1)} km ${['N','NE','E','SE','S','SW','W','NW'][Math.round(s.b/45)%8]} (${Math.round(s.b)}°)`;
   const el=document.createElement('span');el.textContent=text;
-  const m=L.circleMarker([s.p.lat,s.lon],{radius:5,color:'#14283a',fillColor:'#fff',fillOpacity:1}).bindPopup(el).addTo(marks);
+  const m=L.circleMarker([s.p.lat,s.lon],{radius:3,weight:2,color:'#14283a',fillColor:'#fff',fillOpacity:1}).bindPopup(el).addTo(marks);
   const li=document.createElement('li');li.textContent=text;li.onclick=()=>{map.panTo(m.getLatLng());m.openPopup()};$('list').append(li);
  }
- say(`${seen.length} named peaks visible. Pink is ground you can see from ${Math.round(h0)} m.`);
+ say(`${seen.length} named peaks visible. Shaded ground is visible from ${Math.round(h0)} m.`);
 }
 </script></body></html>
