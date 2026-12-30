@@ -37,11 +37,19 @@ nav button.on{border-color:var(--see);font-weight:600}
 #scroll{display:flex;align-items:flex-start}#scroll canvas{margin:auto 0}
 #info{min-height:32px;padding:2px 9px;border-radius:50%}
 #infoBox{overflow:auto;padding:calc(env(safe-area-inset-top,0px) + 60px) 18px 40px}
+#map{position:fixed;inset:0;min-height:0}
+header{position:fixed;top:0;left:0;right:0;z-index:1000;background:none;max-height:none;overflow:visible;pointer-events:none;padding:calc(env(safe-area-inset-top,0px) + 6px) 8px 0}
+header input,header select,header button,header label,#key,#result,#bottom{pointer-events:auto}
+header label,#key,#result:not(:empty){background:var(--bg);border-radius:10px;padding:3px 8px}
+header label input,header label select{min-height:30px;padding:2px 6px}
+header button,header input,header select{min-height:36px}
+.row{gap:6px;margin-bottom:6px}#q{min-width:0}nav{background:var(--bg);border-radius:10px;margin-bottom:6px}
+#key{margin-top:4px}
+#bottom{position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 40px);z-index:1000;background:var(--bg);border-radius:12px}
+#list{max-height:18vh}
 </style></head><body>
 <header>
-<h1>What can I see from here? <button id="info" aria-label="How it works">ⓘ</button></h1>
-<div class="row"><input id="q" placeholder="Search a town or mountain"><button id="find">Search</button></div>
-<div class="row"><button id="me">Use my location</button><span class="intro">or tap the map</span></div>
+<div class="row"><input id="q" placeholder="Search a town or mountain"><button id="find">Search</button><button id="me" aria-label="Use my location">⌖</button><button id="info" aria-label="How it works">ⓘ</button></div>
 <div id="tools">
 <nav><button id="tabView" class="on">View from here</button><button id="tabBest">Find best spot</button></nav>
 <div class="row"><label>Eye height <input id="eye" type="number" value="2" min="0"> m</label>
@@ -59,9 +67,9 @@ nav button.on{border-color:var(--see);font-weight:600}
 </section>
 </div>
 </header>
-<div id="status" role="status">Tap the map to choose where you’re standing.</div>
 <div id="map"></div>
-<ul id="list"></ul>
+<div id="bottom"><div id="status" role="status">Tap the map to choose where you’re standing.</div>
+<ul id="list"></ul></div>
 <div class="full" id="infoBox" hidden><button id="infoClose">Close</button>
 <h2>How it works</h2>
 <p><b>Terrain.</b> The app downloads elevation tiles for the area. Finer tiles are used within 3 km of you.</p>
@@ -79,7 +87,7 @@ nav button.on{border-color:var(--see);font-weight:600}
 const $=id=>document.getElementById(id),RE=6371000,K=0.13,RAD=Math.PI/180;
 const map=L.map('map').setView([-36.86,147.28],10);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',{attribution:'Map: Esri. Elevation: Terrain Tiles (Mapzen/AWS). Peaks: OpenStreetMap',maxZoom:18}).addTo(map);
-const marks=L.layerGroup().addTo(map);
+const marks=L.layerGroup().addTo(map);map.zoomControl.remove();
 let gps=false,view=null,spot,pin,overlay,images,run=0;
 const STOPS=[[0,[255,233,59]],[1,[255,152,0]],[3,[228,0,124]],[10,[123,31,162]],[30,[20,20,110]]];
 function colour(deg){let i=1;while(i<STOPS.length-1&&deg>STOPS[i][0])i++;const[a,p]=STOPS[i-1],[b,q]=STOPS[i],t=Math.min(1,Math.max(0,(deg-a)/(b-a)));return`rgb(${p.map((v,j)=>Math.round(v+(q[j]-v)*t))})`}
@@ -125,7 +133,9 @@ async function loadDEM(lat,lon,R){
  const at=(la,lo)=>{const x=Math.floor(px(lo,z))-ox,y=Math.floor(py(la,z))-oy;return x<0||y<0||x>=w||y>=ht?null:{x,y,h:Math.max(0,h[y*w+x])}};
  const z0=(x,y)=>Math.max(0,h[Math.min(ht-1,Math.max(0,y))*w+Math.min(w-1,Math.max(0,x))]),res=circ/2**z/256;
  const grad=(x,y)=>[(z0(x+1,y)-z0(x-1,y))/(2*res),(z0(x,y-1)-z0(x,y+1))/(2*res)];
- return{at,grad,w,ht,res:circ/2**z/256,bounds:[[unpy(oy+ht,z),unpx(ox,z)],[unpy(oy,z),unpx(ox+w,z)]]}
+ const smooth=(la,lo)=>{const x=px(lo,z)-ox-.5,y=py(la,z)-oy-.5,i=Math.floor(x),j=Math.floor(y),u=x-i,v=y-j;
+  if(i<0||j<0||i>=w-1||j>=ht-1)return null;return(z0(i,j)*(1-u)+z0(i+1,j)*u)*(1-v)+(z0(i,j+1)*(1-u)+z0(i+1,j+1)*u)*v};
+ return{at,grad,smooth,w,ht,res:circ/2**z/256,bounds:[[unpy(oy+ht,z),unpx(ox,z)],[unpy(oy,z),unpx(ox+w,z)]]}
 }
 // apparent slope, allowing for curvature and refraction
 const slope=(h,h0,d)=>(h-h0-d*d*(1-K)/(2*RE))/d;
@@ -156,7 +166,7 @@ $('go').onclick=async()=>{
   images=[c.toDataURL(),c2.toDataURL()];overlay=L.imageOverlay(images[0],dem.bounds).addTo(map);paint();
   map.fitBounds(L.latLng(lat,lng).toBounds(R*2));
   say(`Shaded ground is visible from ${Math.round(h0)} m. Finding peaks…`);
-  view={lat,lng,look,next,h0,R,first:fine.res,seen:[]};
+  view={dem,fine,ground:h0-Math.max(0,+$('eye').value),lat,lng,look,next,h0,R,first:fine.res,seen:[]};
   await peaks(dem,lat,lng,h0,R,id,look,next,fine);
   document.body.classList.add('ready');map.invalidateSize();
   if(name&&id===run)say(`Viewing from ${name}. `+$('status').textContent);
@@ -246,17 +256,16 @@ async function imagery(lat,lng,R){
   i.onload=()=>{g.drawImage(i,(x-x0)*256,(y-y0)*256);done()};i.onerror=done;
   i.src=`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${((x%n)+n)%n}`}));
  await Promise.all(jobs);
- const d=g.getImageData(0,0,c.width,c.height).data,w=c.width/4,h=c.height/4,m=new Uint8Array(w*h*4);
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){const t=[0,0,0,0];
-  for(let j=0;j<4;j++)for(let i=0;i<4;i++){const k=((y*4+j)*c.width+x*4+i)*4;if(d[k+3]){t[0]+=d[k];t[1]+=d[k+1];t[2]+=d[k+2];t[3]++}}
-  if(t[3])m.set([t[0]/t[3],t[1]/t[3],t[2]/t[3],1],(y*w+x)*4)}
- return ll=>{const x=Math.floor((px(ll[1],z)-x0*256)/4),y=Math.floor((py(ll[0],z)-y0*256)/4);
-  if(x<0||y<0||x>=w||y>=h)return null;const k=(y*w+x)*4;return m[k+3]?[m[k],m[k+1],m[k+2]]:null}
+ const w=c.width,h=c.height,d=g.getImageData(0,0,w,h).data;c.width=0;
+ return(ll,m)=>{let x=Math.floor(px(ll[1],z))-x0*256,y=Math.floor(py(ll[0],z))-y0*256;
+  if(x<0||y<0||x>=w||y>=h)return null;x-=x%m;y-=y%m;const t=[0,0,0];let n=0;
+  for(let j=0;j<m;j++)for(let i=0;i<m;i++){const k=((y+j)*w+x+i)*4;if(d[k+3]){t[0]+=d[k];t[1]+=d[k+1];t[2]+=d[k+2];n++}}
+  return n?t.map(v=>v/n):null}
 }
 async function panorama(){
- const v=view,near=Math.min(3000,v.R),mid=Math.min(20000,v.R);
+ const v=view;
  say('Loading satellite imagery…');
- const layers=[];for(const r of[near,mid,v.R])layers.push([r,await imagery(v.lat,v.lng,r)]);
+ const layers=[];for(const r of new Set([300,3000,10000,30000,v.R].map(r=>Math.min(r,v.R))))layers.push([r,await imagery(v.lat,v.lng,r)]);
  const TOP=Math.ceil(Math.max(5,...v.seen.map(p=>p.a)))+22,S=Math.min(24,Math.floor(Math.sqrt(15e6/(360*(TOP+19))))),k=S/12;
  const H=(TOP+18)*S,c=$('sky');c.width=360*S;c.height=H+30*k;c.style.width=c.width/2+'px';
  const g=c.getContext('2d'),y=a=>(TOP-a)*S,haze=[180,205,225];
@@ -264,9 +273,15 @@ async function panorama(){
  g.fillStyle=sky;g.fillRect(0,0,c.width,c.height);
  const cols=c.width/2;
  for(let i=0;i<cols;i++){const b=i/cols*2*Math.PI;let max=-90,gap=false;
-  for(let d=v.first;d<=v.R;d=v.next(d)){const q=v.look(b,d);if(!q)break;
-   const a=Math.atan(slope(q.h,v.h0,d))/RAD;if(a<=max){gap=true;continue}
-   let rgb;for(const[r,colour]of layers)if(d<=r&&(rgb=colour(q.ll)))break;
+  for(let d=3;d<=v.R;d=d<3000?d+Math.min(v.first,Math.max(1,d*.025)):v.next(d)){
+   const ll=dest(v.lat,v.lng,b,d),q=v.dem.at(...ll);if(!q)break;
+   let h=q.h;if(d<3000){const f=v.fine.smooth(...ll);if(f!=null)h=f}
+   if(d<60)h=v.ground+(h-v.ground)*d/60;
+   const a=Math.atan(slope(h,v.h0,d))/RAD;if(a<=max){gap=true;continue}
+   // finer mesh for nearby ground and slopes that face the viewer
+   const[e,n]=v.dem.grad(q.x,q.y),tl=(v.h0-h)/d-d*(1-K)/(2*RE),face=(e*Math.sin(b)+n*Math.cos(b)+tl)/Math.sqrt((e*e+n*n+1)*(1+tl*tl));
+   const size=d<300||face>.3?1:d<1500||face>.12?2:4;
+   let rgb;for(const[r,colour]of layers)if(d<=r&&(rgb=colour(ll,size)))break;
    rgb=rgb||[80,100,70];const t=.8*Math.sqrt(d/v.R),low=max===-90?H:y(max);
    g.fillStyle=`rgb(${rgb.map((n,j)=>Math.round(n+(haze[j]-n)*t))})`;g.fillRect(i*2,y(a),2,Math.max(0,low-y(a))+1);
    if(gap){g.fillStyle='rgba(10,25,40,.45)';g.fillRect(i*2,low,2,k)}
