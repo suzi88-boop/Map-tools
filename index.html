@@ -35,9 +35,11 @@ nav button.on{border-color:var(--see);font-weight:600}
 #go,#best{background:var(--see);border-color:var(--see);color:#fff}
 #list:empty{display:none}
 #scroll{display:flex;align-items:flex-start}#scroll canvas{margin:auto 0}
+#info{min-height:32px;padding:2px 9px;border-radius:50%}
+#infoBox{overflow:auto;padding:calc(env(safe-area-inset-top,0px) + 60px) 18px 40px}
 </style></head><body>
 <header>
-<h1>What can I see from here?</h1>
+<h1>What can I see from here? <button id="info" aria-label="How it works">ⓘ</button></h1>
 <div class="row"><input id="q" placeholder="Search a town or mountain"><button id="find">Search</button></div>
 <div class="row"><button id="me">Use my location</button><span class="intro">or tap the map</span></div>
 <div id="tools">
@@ -60,6 +62,17 @@ nav button.on{border-color:var(--see);font-weight:600}
 <div id="status" role="status">Tap the map to choose where you’re standing.</div>
 <div id="map"></div>
 <ul id="list"></ul>
+<div class="full" id="infoBox" hidden><button id="infoClose">Close</button>
+<h2>How it works</h2>
+<p><b>Terrain.</b> The app downloads elevation tiles for the area. Finer tiles are used within 3 km of you.</p>
+<p><b>Line of sight.</b> It steps outward in thousands of directions. Ground is visible if it appears higher than everything in front of it.</p>
+<p><b>Curvature.</b> Distant ground drops away with Earth’s curve. Typical bending of light by the air offsets about 13% of that drop.</p>
+<p><b>Peaks.</b> Names and heights come from OpenStreetMap. A peak counts if its upper slopes are clear, so a few exact summits may be just hidden.</p>
+<p><b>Viewing angle.</b> Colours show whether you see the ground nearly edge-on or face-on.</p>
+<p><b>Best spot.</b> It tests high points across your search circle, then searches more finely around the leaders. It is an estimate.</p>
+<p><b>Panorama.</b> Satellite pixels are averaged over small mesh squares, placed on the terrain and faded with distance.</p>
+<p><b>AR.</b> Your location, compass and tilt sensors place each pin over the camera. Drag to correct the compass.</p>
+<p><b>Limits.</b> Trees, buildings, cloud and haze are not calculated. Don’t rely on this for navigation.</p></div>
 <div class="full" id="panoBox" hidden><button id="panoClose">Close</button><div id="scroll"><canvas id="sky"></canvas></div></div>
 <div class="full" id="arBox" hidden><video id="cam" autoplay playsinline muted></video><canvas id="pins"></canvas><div id="tip"></div><button id="arClose">Close</button></div>
 <script>
@@ -130,7 +143,7 @@ $('go').onclick=async()=>{
    if(near[0]){({lat,lon:lng}=near[0]);ele=parseFloat(near[0].tags.ele);name=near[0].tags.name||'the summit';pin.setLatLng([lat,lng])}}catch{}
   const dem=await loadDEM(lat,lng,R),fine=await loadDEM(lat,lng,4000),h0=(ele||fine.at(lat,lng).h)+Math.max(0,+$('eye').value);
   // finer terrain for the first 3 km
-  const look=(b,d)=>{const q=dest(lat,lng,b,d),s=dem.at(...q);if(s&&d<3000){const f=fine.at(...q);if(f)s.h=f.h}return s};
+  const look=(b,d)=>{const q=dest(lat,lng,b,d),s=dem.at(...q);if(s)s.ll=q;if(s&&d<3000){const f=fine.at(...q);if(f)s.h=f.h}return s};
   const next=d=>d+(d<3000?fine.res:dem.res);
   say('Calculating what’s visible…');await new Promise(r=>setTimeout(r,30));
   const c=document.createElement('canvas');c.width=dem.w;c.height=dem.ht;const g=c.getContext('2d');g.fillStyle='#e4007c';
@@ -143,7 +156,7 @@ $('go').onclick=async()=>{
   images=[c.toDataURL(),c2.toDataURL()];overlay=L.imageOverlay(images[0],dem.bounds).addTo(map);paint();
   map.fitBounds(L.latLng(lat,lng).toBounds(R*2));
   say(`Shaded ground is visible from ${Math.round(h0)} m. Finding peaks…`);
-  view={look,next,h0,R,first:fine.res,seen:[]};
+  view={lat,lng,look,next,h0,R,first:fine.res,seen:[]};
   await peaks(dem,lat,lng,h0,R,id,look,next,fine);
   document.body.classList.add('ready');map.invalidateSize();
   if(name&&id===run)say(`Viewing from ${name}. `+$('status').textContent);
@@ -221,28 +234,59 @@ $('best').onclick=async()=>{
 };
 
 const label=p=>`${p.p.tags.name}, ${Math.round(p.h)} m, ${(p.d/1000).toFixed(1)} km`;
-function panorama(){
- const S=12,TOP=Math.ceil(Math.max(5,...view.seen.map(p=>p.a)))+22,H=(TOP+18)*S,c=$('sky');c.width=360*S;c.height=H+30;const g=c.getContext('2d');
- g.fillStyle='#bcd9ee';g.fillRect(0,0,c.width,c.height);
- const y=a=>(TOP-a)*S;
- for(let i=0;i<1440;i++){const b=i/1440*2*Math.PI;let max=-90;
-  for(let d=view.first;d<=view.R;d=view.next(d)){const q=view.look(b,d);if(!q)break;
-   const a=Math.atan(slope(q.h,view.h0,d))/RAD;if(a<=max)continue;
-   const t=Math.sqrt(d/view.R),sea=q.h===0;
-   g.fillStyle=`rgb(${(sea?[40,100,150]:[25,55,45]).map((v,j)=>Math.round(v+([170,195,215][j]-v)*t))})`;
-   const low=max===-90?H:y(max);g.fillRect(i*S/4,y(a),S/4,Math.max(0,low-y(a))+1);max=a}}
- g.font='13px system-ui';const used=[];
- for(const p of [...view.seen].sort((a,b)=>b.a-a.a)){const x=p.b*S,py=y(p.a);
-  if(used.some(u=>Math.abs(u-x)<18))continue;used.push(x);
-  g.save();g.translate(x,py-4);g.rotate(-Math.PI/3);g.fillStyle='#0b1d2c';g.fillText(label(p),4,4);g.restore();g.fillRect(x-1,py-4,2,6)}
- g.fillStyle='#0b1d2c';g.fillRect(0,H,c.width,30);g.fillStyle='#fff';
- ['N','NE','E','SE','S','SW','W','NW'].forEach((n,i)=>g.fillText(n,i*45*S+4,H+20));
+// satellite mosaic averaged into a mesh of 4×4 pixel squares
+async function imagery(lat,lng,R){
+ const circ=40075016*Math.cos(lat*RAD);let z=17;while(z>3&&2*R/(circ/2**z)>8)z--;
+ const n=2**z,dLat=R/111000,dLon=dLat/Math.cos(lat*RAD);
+ const x0=Math.floor(px(lng-dLon,z)/256),x1=Math.floor(px(lng+dLon,z)/256);
+ const y0=Math.max(0,Math.floor(py(Math.min(85,lat+dLat),z)/256)),y1=Math.min(n-1,Math.floor(py(Math.max(-85,lat-dLat),z)/256));
+ const c=document.createElement('canvas');c.width=(x1-x0+1)*256;c.height=(y1-y0+1)*256;
+ const g=c.getContext('2d',{willReadFrequently:true}),jobs=[];
+ for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)jobs.push(new Promise(done=>{const i=new Image();i.crossOrigin='anonymous';
+  i.onload=()=>{g.drawImage(i,(x-x0)*256,(y-y0)*256);done()};i.onerror=done;
+  i.src=`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${((x%n)+n)%n}`}));
+ await Promise.all(jobs);
+ const d=g.getImageData(0,0,c.width,c.height).data,w=c.width/4,h=c.height/4,m=new Uint8Array(w*h*4);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const t=[0,0,0,0];
+  for(let j=0;j<4;j++)for(let i=0;i<4;i++){const k=((y*4+j)*c.width+x*4+i)*4;if(d[k+3]){t[0]+=d[k];t[1]+=d[k+1];t[2]+=d[k+2];t[3]++}}
+  if(t[3])m.set([t[0]/t[3],t[1]/t[3],t[2]/t[3],1],(y*w+x)*4)}
+ return ll=>{const x=Math.floor((px(ll[1],z)-x0*256)/4),y=Math.floor((py(ll[0],z)-y0*256)/4);
+  if(x<0||y<0||x>=w||y>=h)return null;const k=(y*w+x)*4;return m[k+3]?[m[k],m[k+1],m[k+2]]:null}
+}
+async function panorama(){
+ const v=view,near=Math.min(3000,v.R),mid=Math.min(20000,v.R);
+ say('Loading satellite imagery…');
+ const layers=[];for(const r of[near,mid,v.R])layers.push([r,await imagery(v.lat,v.lng,r)]);
+ const TOP=Math.ceil(Math.max(5,...v.seen.map(p=>p.a)))+22,S=Math.min(24,Math.floor(Math.sqrt(15e6/(360*(TOP+19))))),k=S/12;
+ const H=(TOP+18)*S,c=$('sky');c.width=360*S;c.height=H+30*k;c.style.width=c.width/2+'px';
+ const g=c.getContext('2d'),y=a=>(TOP-a)*S,haze=[180,205,225];
+ const sky=g.createLinearGradient(0,0,0,y(0));sky.addColorStop(0,'#6fa3d6');sky.addColorStop(1,'#dcebf5');
+ g.fillStyle=sky;g.fillRect(0,0,c.width,c.height);
+ const cols=c.width/2;
+ for(let i=0;i<cols;i++){const b=i/cols*2*Math.PI;let max=-90,gap=false;
+  for(let d=v.first;d<=v.R;d=v.next(d)){const q=v.look(b,d);if(!q)break;
+   const a=Math.atan(slope(q.h,v.h0,d))/RAD;if(a<=max){gap=true;continue}
+   let rgb;for(const[r,colour]of layers)if(d<=r&&(rgb=colour(q.ll)))break;
+   rgb=rgb||[80,100,70];const t=.8*Math.sqrt(d/v.R),low=max===-90?H:y(max);
+   g.fillStyle=`rgb(${rgb.map((n,j)=>Math.round(n+(haze[j]-n)*t))})`;g.fillRect(i*2,y(a),2,Math.max(0,low-y(a))+1);
+   if(gap){g.fillStyle='rgba(10,25,40,.45)';g.fillRect(i*2,low,2,k)}
+   max=a;gap=false}
+  if(i%200===199){say(`Drawing panorama: ${Math.round(i/cols*100)}%`);await new Promise(r=>setTimeout(r))}}
+ g.font=`${13*k}px system-ui`;const used=[];
+ for(const p of[...v.seen].sort((a,b)=>b.a-a.a)){const x=p.b*S,py_=y(p.a);
+  if(used.some(u=>Math.abs(u-x)<18*k))continue;used.push(x);
+  g.save();g.translate(x,py_-4*k);g.rotate(-Math.PI/3);g.lineWidth=3*k;g.strokeStyle='#fff';g.fillStyle='#0b1d2c';g.strokeText(label(p),4*k,4*k);g.fillText(label(p),4*k,4*k);g.restore();g.fillRect(x-k,py_-4*k,2*k,6*k)}
+ g.fillStyle='#0b1d2c';g.fillRect(0,H,c.width,30*k);g.fillStyle='#fff';
+ ['N','NE','E','SE','S','SW','W','NW'].forEach((n,i)=>g.fillText(n,i*45*S+4,H+20*k));
+ g.fillText('Imagery: Esri and partners',8*S,H+20*k);
 }
 $('pano').onclick=async()=>{
  if(!view)return say('Press “Show view” first.');
- say('Drawing panorama…');await new Promise(r=>setTimeout(r,30));
- panorama();$('panoBox').hidden=false;say('Panorama ready.');
+ $('pano').disabled=true;
+ try{await panorama();$('panoBox').hidden=false;say('Panorama ready.')}catch{say('Panorama failed. Try a shorter range.')}
+ $('pano').disabled=false;
 };
+$('info').onclick=()=>$('infoBox').hidden=false;$('infoClose').onclick=()=>$('infoBox').hidden=true;
 
 let stream,frame,ori,off=null,nudge=0,dragX=null;
 function onTurn(e){if(e.alpha==null)return;ori=e;
