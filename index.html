@@ -84,16 +84,26 @@ header label{font-size:13px}
 <div id="bottom"><div id="status" role="status">Tap the map to choose where you’re standing.</div>
 <div id="stats" hidden></div><ul id="list"></ul></div>
 <div class="full" id="infoBox" hidden><button id="infoClose">Close</button>
-<h2>How it works</h2><p><small>Version 2</small></p>
-<p><b>Terrain.</b> The app downloads elevation tiles for the area. Finer tiles are used within 3 km of you.</p>
-<p><b>Line of sight.</b> It steps outward in thousands of directions. Ground is visible if it appears higher than everything in front of it.</p>
-<p><b>Curvature.</b> Distant ground drops away with Earth’s curve. Typical bending of light by the air offsets about 13% of that drop.</p>
-<p><b>Peaks.</b> Names and heights come from OpenStreetMap. A peak counts if its upper slopes are clear, so a few exact summits may be just hidden.</p>
-<p><b>Viewing angle.</b> Colours show whether you see the ground nearly edge-on or face-on.</p>
-<p><b>Best spot.</b> It tests high points across your search circle, then searches more finely around the leaders. It is an estimate.</p>
-<p><b>Panorama.</b> Satellite pixels are averaged over small mesh squares, placed on the terrain and faded with distance.</p>
-<p><b>AR.</b> Your location, compass and tilt sensors place each pin over the camera. Drag to correct the compass.</p>
-<p><b>Limits.</b> Trees, buildings, cloud and haze are not calculated. Don’t rely on this for navigation.</p></div>
+<h2>How it works</h2><p><small>Version 4</small></p>
+<h3>Getting started</h3>
+<p>Search, tap the map or press ⌖ to pick a point. ☰ hides and restores the menu. Eye height starts at 1.7 m.</p>
+<h3>View from here</h3>
+<p><b>Visibility.</b> The app steps outward over elevation data, allowing for Earth’s curve and the air bending light. Terrain is finer within 3 km.</p>
+<p><b>Summits.</b> A picked point moves to the highest mapped peak within 800 m (50 m if you used ⌖).</p>
+<p><b>Figures.</b> You get the visible area and the furthest visible distance. Area includes ocean only if “Count ocean” is ticked.</p>
+<p><b>Viewing angle.</b> Colours show ground seen edge-on through to face-on.</p>
+<h3>Find best spot</h3>
+<p>Tests high points within your search radius, then searches more finely around the leaders. It is an estimate.</p>
+<h3>Panorama</h3>
+<p>Satellite colours on the terrain, scrolling all the way round and from straight up to straight down. Visible major roads are drawn and named. Labels favour peaks that stand out.</p>
+<h3>Night mode</h3>
+<p>Shows mapped lights that have a line of sight, on the map and panorama. Tap a light for details. Not every mapped mast is lit.</p>
+<p>In the panorama, choose a date and time (local to your point) for the Moon, its phase, five planets and bright stars. Tap one for its name. Positions are approximate.</p>
+<h3>AR</h3>
+<p>Pins and a faint terrain overlay on your camera. Drag sideways to correct the compass.</p>
+<h3>Data and limits</h3>
+<p>Elevation: Terrain Tiles (Mapzen/AWS). Maps and imagery: Esri and partners. Peaks, roads and lights: OpenStreetMap. Search: Photon. Time zones: Open-Meteo.</p>
+<p>Trees, buildings, cloud and haze are not calculated. Don’t rely on this for navigation.</p></div>
 <div class="full" id="panoBox" hidden><button id="panoClose">Close</button><div id="when" hidden><input type="date" id="date"><input type="range" id="hour" min="0" max="23.75" step="0.25" value="22"><div id="clock"></div></div><div id="scroll"><div id="strip"></div></div><div id="pick" hidden></div></div>
 <div class="full" id="arBox" hidden><video id="cam" autoplay playsinline muted></video><canvas id="pins"></canvas><div id="tip"></div><button id="arClose">Close</button></div>
 <script>
@@ -281,8 +291,8 @@ async function panorama(night){
  const v=view;
  say('Loading satellite imagery…');
  const layers=[];for(const r of new Set([300,3000,10000,30000,v.R].map(r=>Math.min(r,v.R))))layers.push([r,await imagery(v.lat,v.lng,r)]);
- const TOP=Math.max(night?90:0,Math.ceil(Math.max(5,...v.seen.map(p=>p.a)))+22),S=Math.min(24,Math.floor(Math.sqrt(15e6/(360*(TOP+19))))),k=S/12;
- const H=(TOP+18)*S,c=document.createElement('canvas');c.width=360*S;c.height=H+30*k;
+ const TOP=90,BOT=-90,S=15,k=2;
+ const H=(TOP-BOT)*S,c=document.createElement('canvas');c.width=360*S;c.height=H+30*k;
  const t_=document.createElement('canvas');t_.width=c.width;t_.height=H;const tg=t_.getContext('2d');
  const g=c.getContext('2d'),y=a=>(TOP-a)*S,haze=[180,205,225];
  const sky=g.createLinearGradient(0,0,0,y(0));sky.addColorStop(0,'#6fa3d6');sky.addColorStop(1,'#dcebf5');
@@ -305,7 +315,7 @@ async function panorama(night){
    max=a;gap=false}
   skyline[i]=max;
   if(i%200===199){say(`Drawing panorama: ${Math.round(i/cols*100)}%`);await new Promise(r=>setTimeout(r))}}
- const a=document.createElement('canvas');a.width=2880;a.height=(TOP+18)*8;a.getContext('2d').drawImage(t_,0,0,a.width,a.height);v.tex={a,TOP};
+ const a=document.createElement('canvas');a.width=2880;a.height=(TOP-BOT)*8;a.getContext('2d').drawImage(t_,0,0,a.width,a.height);v.tex={a,TOP};
  if(night){g.clearRect(0,0,c.width,H);tg.globalCompositeOperation='source-atop';tg.fillStyle='rgba(18,30,62,.42)';tg.fillRect(0,0,c.width,H)}
  g.drawImage(t_,0,0);t_.width=0;
  await decorate(v,g,y,S,k,night,hits);
@@ -319,6 +329,7 @@ async function panorama(night){
   for(const wx of[x-c.width,x,x+c.width]){g.save();g.translate(wx,py_-4*k);g.rotate(-Math.PI/3);g.lineWidth=3*k;g.strokeStyle='#fff';g.fillStyle='#0b1d2c';g.strokeText(label(p),4*k,4*k);g.fillText(label(p),4*k,4*k);g.restore();g.fillRect(wx-k,py_-4*k,2*k,6*k)}}
  g.fillStyle='#0b1d2c';g.fillRect(0,H,c.width,30*k);g.fillStyle='#fff';
  ['N','NE','E','SE','S','SW','W','NW'].forEach((n,i)=>g.fillText(n,i*45*S+4,H+20*k));
+ g.lineWidth=3*k;g.strokeStyle='#0b1d2c';['N','NE','E','SE','S','SW','W','NW'].forEach((n,i)=>{g.strokeText(n,i*45*S+4,y(-14));g.fillText(n,i*45*S+4,y(-14))});
  g.fillText('Imagery: Esri and partners',8*S,H+20*k);
  const blob=await new Promise(r=>c.toBlob(r,night?'image/png':'image/jpeg',.92));if(!blob)throw 0;
  const pic={url:URL.createObjectURL(blob),w:c.width/2,h:c.height/2,horizon:y(0)/2,TOP,night,hits,skyline};c.width=0;return pic;
@@ -419,17 +430,21 @@ function sight(v,lat,lon,extra){
  return{b:(b/RAD+360)%360,a:Math.atan(a)/RAD,d}}
 async function decorate(v,g,y,S,k,night,hits){
  let list;try{list=await osm(v)}catch{say('Roads and lights didn’t load. Try the panorama again later.');return}
- const names={},rank={motorway:5,trunk:4,primary:3,secondary:2,tertiary:1};let count=0;
+ const segs=[],names={},rank={motorway:5,trunk:4,primary:3,secondary:2,tertiary:1};let count=0;
  for(const e of list){const t=e.tags||{};if(!t.highway||!e.geometry)continue;
   let last=null;const pts=e.geometry;
-  for(let i=1;i<pts.length;i++){const A=pts[i-1],B=pts[i],n=Math.max(1,Math.ceil(map.distance(A,B)/150));
-   for(let j=0;j<n;j++){const q=sight(v,A.lat+(B.lat-A.lat)*j/n,A.lon+(B.lon-A.lon)*j/n,3);
+  for(let i=1;i<pts.length;i++){const A=pts[i-1],B=pts[i],n=Math.max(1,Math.ceil(map.distance(A,B)/60));
+   for(let j=0;j<n;j++){const q=sight(v,A.lat+(B.lat-A.lat)*j/n,A.lon+(B.lon-A.lon)*j/n,6);
     if(q){const x=q.b*S,py=y(q.a);
      if(night){if(t.lit==='yes'){g.fillStyle='#ffb347';g.fillRect(x,py,k,k);hits.push({x:x/2,y:py/2,text:`Street lights: ${t.name||t.ref||'unnamed road'}, ${(q.d/1000).toFixed(1)} km`})}}
-     else if(last&&Math.abs(last[0]-x)<90*k){g.strokeStyle='#f4e3b0';g.lineWidth=(rank[t.highway]>2?1.6:1)*k;g.beginPath();g.moveTo(...last);g.lineTo(x,py);g.stroke()}
+     else{const near=last&&Math.abs(last[0]-x)<90*k;segs.push({a:near?last:[x-.5,py],b:[x,py],r:rank[t.highway],d:q.d})}
      const name=t.name||t.ref;if(name&&(!names[name]||q.d<names[name].d))names[name]={x,py,d:q.d,r:rank[t.highway]};
      last=[x,py]}else last=null;
     if(++count%300===0)await new Promise(r=>setTimeout(r))}}}
+ // dark edge first, then the road colour; nearer roads are wider and on top
+ segs.sort((a,b)=>b.d-a.d);g.lineCap='round';
+ for(const o of segs){const wide=(.8+o.r*.3)*k*(o.d<2000?1.8:o.d<8000?1.35:1);
+  for(const[lw,col]of[[wide+1.5*k,'rgba(20,25,35,.75)'],[wide,o.r>3?'#ffa63d':o.r>2?'#ffd75e':'#fff1c7']]){g.lineWidth=lw;g.strokeStyle=col;g.beginPath();g.moveTo(...o.a);g.lineTo(...o.b);g.stroke()}}
  g.font=`${9*k}px system-ui`;g.fillStyle=night?'#cbd5e1':'#fff';const used=[];
  for(const[name,p]of Object.entries(names).sort((a,b)=>b[1].r-a[1].r||a[1].d-b[1].d)){
   if(used.length>30||used.some(u=>Math.abs(u[0]-p.x)<90*k&&Math.abs(u[1]-p.py)<14*k))continue;used.push([p.x,p.py]);g.fillText(name,p.x,p.py-3*k)}
