@@ -50,6 +50,10 @@ header button,header input,header select{min-height:36px}
 body.hide #tools,body.hide #bottom,body.hide #q,body.hide #find,body.hide #me,body.hide #info{display:none}
 body.hide header .row{justify-content:flex-end}
 #scroll{display:flex;align-items:flex-start}#strip{flex:none;margin:auto 0;background-repeat:repeat-x}
+header button,#tools button{min-height:28px;padding:2px 8px;font-size:13px;border-radius:8px}
+header input,header select,header label input,header label select{min-height:28px;padding:1px 6px}
+header label{font-size:13px}
+#when{position:absolute;left:10px;top:calc(env(safe-area-inset-top,0px) + 10px);z-index:2;background:#14283a;padding:4px 8px;border-radius:8px;font-size:13px}#when[hidden]{display:none}#when input{display:block;width:180px}
 </style></head><body>
 <header>
 <div class="row"><input id="q" placeholder="Search a town or mountain"><button id="find">Search</button><button id="me" aria-label="Use my location">⌖</button><button id="menu" aria-label="Show or hide menu" aria-pressed="false">☰</button><button id="info" aria-label="How it works">ⓘ</button></div>
@@ -68,6 +72,7 @@ body.hide header .row{justify-content:flex-end}
 <button id="best">Find best spot</button>
 <div id="result"></div>
 </section>
+<label><input type="checkbox" id="night"> Night mode</label>
 <div class="row"><button id="pano" class="after">Panorama</button><button id="ar" class="after">AR</button></div>
 </div>
 </header>
@@ -85,7 +90,7 @@ body.hide header .row{justify-content:flex-end}
 <p><b>Panorama.</b> Satellite pixels are averaged over small mesh squares, placed on the terrain and faded with distance.</p>
 <p><b>AR.</b> Your location, compass and tilt sensors place each pin over the camera. Drag to correct the compass.</p>
 <p><b>Limits.</b> Trees, buildings, cloud and haze are not calculated. Don’t rely on this for navigation.</p></div>
-<div class="full" id="panoBox" hidden><button id="panoClose">Close</button><div id="scroll"><div id="strip"></div></div></div>
+<div class="full" id="panoBox" hidden><button id="panoClose">Close</button><div id="when" hidden><span id="clock"></span><input type="range" id="hour" min="0" max="24" step="0.25" value="10"></div><div id="scroll"><div id="strip"></div></div></div>
 <div class="full" id="arBox" hidden><video id="cam" autoplay playsinline muted></video><canvas id="pins"></canvas><div id="tip"></div><button id="arClose">Close</button></div>
 <script>
 const $=id=>document.getElementById(id),RE=6371000,K=0.13,RAD=Math.PI/180;
@@ -266,11 +271,11 @@ async function imagery(lat,lng,R){
   for(let j=0;j<m;j++)for(let i=0;i<m;i++){const k=((y+j)*w+x+i)*4;if(d[k+3]){t[0]+=d[k];t[1]+=d[k+1];t[2]+=d[k+2];n++}}
   return n?t.map(v=>v/n):null}
 }
-async function panorama(){
+async function panorama(night){
  const v=view;
  say('Loading satellite imagery…');
  const layers=[];for(const r of new Set([300,3000,10000,30000,v.R].map(r=>Math.min(r,v.R))))layers.push([r,await imagery(v.lat,v.lng,r)]);
- const TOP=Math.ceil(Math.max(5,...v.seen.map(p=>p.a)))+22,S=Math.min(24,Math.floor(Math.sqrt(15e6/(360*(TOP+19))))),k=S/12;
+ const TOP=Math.max(night?65:0,Math.ceil(Math.max(5,...v.seen.map(p=>p.a)))+22),S=Math.min(24,Math.floor(Math.sqrt(15e6/(360*(TOP+19))))),k=S/12;
  const H=(TOP+18)*S,c=document.createElement('canvas');c.width=360*S;c.height=H+30*k;
  const t_=document.createElement('canvas');t_.width=c.width;t_.height=H;const tg=t_.getContext('2d');
  const g=c.getContext('2d'),y=a=>(TOP-a)*S,haze=[180,205,225];
@@ -293,7 +298,9 @@ async function panorama(){
    max=a;gap=false}
   if(i%200===199){say(`Drawing panorama: ${Math.round(i/cols*100)}%`);await new Promise(r=>setTimeout(r))}}
  const a=document.createElement('canvas');a.width=2880;a.height=(TOP+18)*8;a.getContext('2d').drawImage(t_,0,0,a.width,a.height);v.tex={a,TOP};
+ if(night){g.clearRect(0,0,c.width,H);tg.globalCompositeOperation='source-atop';tg.fillStyle='rgba(3,8,22,.85)';tg.fillRect(0,0,c.width,H)}
  g.drawImage(t_,0,0);t_.width=0;
+ await decorate(v,g,y,S,k,night);
  g.font=`${13*k}px system-ui`;const used=[];
  for(const p of[...v.seen].sort((a,b)=>b.a-a.a)){const x=p.b*S,py_=y(p.a);
   if(used.some(u=>Math.abs(u-x)<18*k))continue;used.push(x);
@@ -301,16 +308,17 @@ async function panorama(){
  g.fillStyle='#0b1d2c';g.fillRect(0,H,c.width,30*k);g.fillStyle='#fff';
  ['N','NE','E','SE','S','SW','W','NW'].forEach((n,i)=>g.fillText(n,i*45*S+4,H+20*k));
  g.fillText('Imagery: Esri and partners',8*S,H+20*k);
- const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.92));if(!blob)throw 0;
- v.pic={url:URL.createObjectURL(blob),w:c.width/2,h:c.height/2,horizon:y(0)/2};c.width=0;
+ const blob=await new Promise(r=>c.toBlob(r,night?'image/png':'image/jpeg',.92));if(!blob)throw 0;
+ const pic={url:URL.createObjectURL(blob),w:c.width/2,h:c.height/2,horizon:y(0)/2,TOP,night};c.width=0;return pic;
 }
 // draw once for each view
-const makePano=v=>v.job||(v.job=panorama().catch(e=>{v.job=null;throw e}));
+const makePano=(v,night=$('night').checked)=>{const key=night?'nj':'job';return v[key]||(v[key]=panorama(night).catch(e=>{v[key]=null;throw e}))};
 $('pano').onclick=async()=>{
  const v=view;if(!v)return say('Press “Show view” first.');
  $('pano').disabled=true;
- try{await makePano(v);const{url,w,h,horizon}=v.pic,st=$('strip'),sc=$('scroll');
+ try{const pic=await makePano(v),{url,w,h,horizon}=pic,st=$('strip'),sc=$('scroll');
   st.style.cssText=`width:${w*15}px;height:${h}px;background-image:url(${url});background-size:${w}px ${h}px`;
+  shown=pic;$('when').hidden=!pic.night;if(pic.night)stars();
   $('panoBox').hidden=false;sc.scrollLeft=w*7-sc.clientWidth/2;sc.scrollTop=horizon-sc.clientHeight/2;say('Panorama ready.')}catch{say('Panorama failed. Try a shorter range.')}
  $('pano').disabled=false;
 };
@@ -373,4 +381,73 @@ $('pins').onpointermove=e=>{if(dragX!=null){nudge-=(e.clientX-dragX)*.1;dragX=e.
 $('pins').onpointerup=$('pins').onpointercancel=()=>dragX=null;
 for(const[t,o]of[['View','Best'],['Best','View']])$('tab'+t).onclick=()=>{$('sec'+t).hidden=false;$('sec'+o).hidden=true;$('tab'+t).classList.add('on');$('tab'+o).classList.remove('on');map.invalidateSize()};
 $('arClose').onclick=stopAR;$('panoClose').onclick=()=>$('panoBox').hidden=true;
+</script>
+<script>
+let shown,starUrl,nightLayers=L.layerGroup().addTo(map);
+// roads and light sources from OpenStreetMap
+function osm(v){return v.osm||(v.osm=(async()=>{
+ const at=m=>`(around:${Math.min(v.R,m)},${v.lat},${v.lng})`;
+ const q=`[out:json][timeout:60];(way[highway~"^(motorway|trunk|primary|secondary)$"]${at(50000)};way[highway=tertiary]${at(15000)};node[place~"^(city|town|village|hamlet)$"]${at(100000)};nwr[man_made~"^(lighthouse|mast|tower|communications_tower|floodlight)$"]${at(60000)};nwr[aeroway~"^(aerodrome|helipad|navigationaid)$"]${at(100000)};node["generator:source"=wind]${at(100000)};);out geom;`;
+ const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:q})});if(!r.ok)throw 0;return(await r.json()).elements})().catch(e=>{v.osm=null;throw e}))}
+function lights(list){const out=[];
+ for(const e of list){const t=e.tags||{};if(t.highway)continue;
+  const lat=e.lat??e.bounds?.minlat,lon=e.lon??e.bounds?.minlon;if(lat==null)continue;
+  if(t.place){const size={city:[50000,3000],town:[5000,1000],village:[800,400],hamlet:[100,150]}[t.place],n=Math.round(Math.min(80,Math.max(4,Math.sqrt(+t.population||size[0])/3)));
+   for(let i=0;i<n;i++){const r=size[1]*Math.sqrt((i+.5)/n),a=i*2.4;out.push({lat:lat+r*Math.cos(a)/111195,lon:lon+r*Math.sin(a)/(111195*Math.cos(lat*RAD)),h:6,c:'#ffd27a',name:t.name})}}
+  else{const red=/mast|tower/.test(t.man_made)||t['generator:source'],c=t.man_made==='lighthouse'||t.man_made==='floodlight'?'#fff':red?'#ff3b30':'#6dff9c';
+   out.push({lat,lon,h:parseFloat(t.height)||(t['generator:source']?100:30),c,name:t.name||t.man_made||t.aeroway||'wind turbine'})}}
+ return out}
+// bearing and elevation of a point, or null if terrain hides it
+function sight(v,lat,lon,extra){
+ const p1=v.lat*RAD,p2=lat*RAD,dl=(((lon-v.lng+540)%360)-180)*RAD;
+ const d=2*RE*Math.asin(Math.sqrt(Math.sin((p2-p1)/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2));
+ const t=v.dem.at(lat,v.lng+dl/RAD);if(!t||d>v.R||d<50)return null;
+ const b=Math.atan2(Math.sin(dl)*Math.cos(p2),Math.cos(p1)*Math.sin(p2)-Math.sin(p1)*Math.cos(p2)*Math.cos(dl)),a=slope(t.h+extra,v.h0,d);
+ for(let x=v.first;x<d*.95;x=v.next(x)){const s=v.look(b,x);if(s&&slope(s.h,v.h0,x)>a)return null}
+ return{b:(b/RAD+360)%360,a:Math.atan(a)/RAD,d}}
+async function decorate(v,g,y,S,k,night){
+ let list;try{list=await osm(v)}catch{say('Roads and lights didn’t load. Try the panorama again later.');return}
+ const names={},rank={motorway:5,trunk:4,primary:3,secondary:2,tertiary:1};let count=0;
+ for(const e of list){const t=e.tags||{};if(!t.highway||!e.geometry)continue;
+  let last=null;const pts=e.geometry;
+  for(let i=1;i<pts.length;i++){const A=pts[i-1],B=pts[i],n=Math.max(1,Math.ceil(map.distance(A,B)/150));
+   for(let j=0;j<n;j++){const q=sight(v,A.lat+(B.lat-A.lat)*j/n,A.lon+(B.lon-A.lon)*j/n,3);
+    if(q){const x=q.b*S,py=y(q.a);
+     if(night){if(t.lit==='yes'){g.fillStyle='#ffb347';g.fillRect(x,py,k,k)}}
+     else if(last&&Math.abs(last[0]-x)<90*k){g.strokeStyle='#f4e3b0';g.lineWidth=(rank[t.highway]>2?1.6:1)*k;g.beginPath();g.moveTo(...last);g.lineTo(x,py);g.stroke()}
+     const name=t.name||t.ref;if(name&&(!names[name]||q.d<names[name].d))names[name]={x,py,d:q.d,r:rank[t.highway]};
+     last=[x,py]}else last=null;
+    if(++count%300===0)await new Promise(r=>setTimeout(r))}}}
+ g.font=`${9*k}px system-ui`;g.fillStyle=night?'#cbd5e1':'#fff';const used=[];
+ for(const[name,p]of Object.entries(names).sort((a,b)=>b[1].r-a[1].r||a[1].d-b[1].d)){
+  if(used.length>30||used.some(u=>Math.abs(u[0]-p.x)<90*k&&Math.abs(u[1]-p.py)<14*k))continue;used.push([p.x,p.py]);g.fillText(name,p.x,p.py-3*k)}
+ if(night)for(const l of lights(list)){const q=sight(v,l.lat,l.lon,l.h);if(!q)continue;
+  g.fillStyle=l.c;g.shadowColor=l.c;g.shadowBlur=6*k;g.beginPath();g.arc(q.b*S,y(q.a),(l.c==='#ffd27a'?1.1:1.8)*k,0,7);g.fill();g.shadowBlur=0}
+}
+// bright stars: right ascension (h), declination (°), magnitude
+const STARS='6.75,-16.7,-1.5 6.4,-52.7,-.7 14.66,-60.8,-.3 14.26,19.2,0 18.62,38.8,0 5.28,46,.1 5.24,-8.2,.1 7.65,5.2,.4 1.63,-57.2,.5 5.92,7.4,.5 14.06,-60.4,.6 19.85,8.9,.8 12.44,-63.1,.8 4.6,16.5,.9 16.49,-26.4,1 13.42,-11.2,1 7.76,28,1.1 22.96,-29.6,1.2 20.69,45.3,1.25 12.8,-59.7,1.25 10.14,12,1.35 6.98,-29,1.5 12.52,-57.1,1.6 17.56,-37.1,1.6 5.42,6.3,1.6 5.6,-1.2,1.7 5.68,-1.9,1.8 5.53,-.3,2.2 9.22,-69.7,1.7 8.16,-47.3,1.8 8.38,-59.5,1.9 18.4,-34.4,1.85 17.62,-43,1.9 16.81,-69,1.9 20.43,-56.7,1.9 22.14,-47,1.7 12.25,-58.7,2.8 2.53,89.3,2 11.06,61.8,1.8 12.9,56,1.8 13.79,49.3,1.9 7.58,31.9,1.6 3.41,49.9,1.8 .44,-42.3,2.4 3.14,41,2.1'.split(' ').map(s=>s.split(',').map(Number));
+function when(){const d=new Date();d.setHours(12,0,0,0);return new Date(+d+$('hour').value*36e5)}
+function stars(){
+ const t=when();$('clock').textContent=t.toLocaleString([], {weekday:'short',hour:'2-digit',minute:'2-digit'})+' (phone time)';
+ const{w,h,TOP,url}=shown,c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d'),S=w/360;
+ // sun height sets how dark the sky is
+ const days=t/864e5+2440587.5-2451545,lst=((18.697374558+24.06570982441908*days+view.lng/15)%24+24)%24,lat=view.lat*RAD;
+ const horiz=(ra,dec)=>{const H=(lst-ra)*15*RAD,D=dec*RAD;return[(Math.atan2(-Math.sin(H)*Math.cos(D),Math.sin(D)*Math.cos(lat)-Math.cos(D)*Math.sin(lat)*Math.cos(H))/RAD+360)%360,Math.asin(Math.sin(D)*Math.sin(lat)+Math.cos(D)*Math.cos(lat)*Math.cos(H))/RAD]};
+ const L_=(280.46+.9856474*days)*RAD,M=(357.528+.9856003*days)*RAD,ecl=L_+(1.915*Math.sin(M))*RAD,eps=23.44*RAD;
+ const sun=horiz(Math.atan2(Math.cos(eps)*Math.sin(ecl),Math.cos(ecl))/RAD/15,Math.asin(Math.sin(eps)*Math.sin(ecl))/RAD)[1];
+ g.fillStyle=sun>0?'#8fbbe0':sun>-6?'#3b4a75':sun>-12?'#172344':'#060b1c';g.fillRect(0,0,w,h);
+ if(sun<-4)for(const[ra,dec,m]of STARS){const[az,alt]=horiz(ra,dec);if(alt<0||alt>TOP)continue;g.fillStyle='#fff';g.beginPath();g.arc(az*S,(TOP-alt)*S,Math.max(.8,2.8-m*.8),0,7);g.fill()}
+ c.toBlob(b=>{if(starUrl)URL.revokeObjectURL(starUrl);starUrl=URL.createObjectURL(b);const st=$('strip').style;st.backgroundImage=`url(${url}),url(${starUrl})`;st.backgroundSize=`${w}px ${h}px`});
+}
+$('hour').onchange=stars;
+// night map: satellite night lights plus mapped light sources
+async function nightMap(){
+ nightLayers.clearLayers();if(!$('night').checked)return;
+ L.tileLayer('https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png',{maxNativeZoom:8,maxZoom:18,opacity:.82,attribution:'Night lights: NASA'}).addTo(nightLayers);
+ const v=view;if(!v)return;
+ try{const list=await osm(v);if(v!==view||!$('night').checked)return;
+  for(const l of lights(list))L.circleMarker([l.lat,l.lon],{radius:l.c==='#ffd27a'?1.5:3,stroke:false,fillColor:l.c,fillOpacity:1,interactive:false}).addTo(nightLayers)}catch{say('Mapped lights didn’t load. Toggle night mode to retry.')}
+}
+$('night').onchange=nightMap;
+new MutationObserver(()=>{if(document.body.classList.contains('ready'))nightMap()}).observe(document.body,{attributeFilter:['class']});
 </script></body></html>
