@@ -54,6 +54,8 @@ header button,#tools button{min-height:28px;padding:2px 8px;font-size:13px;borde
 header input,header select,header label input,header label select{min-height:28px;padding:1px 6px}
 header label{font-size:13px}
 #when{position:absolute;left:10px;top:calc(env(safe-area-inset-top,0px) + 10px);z-index:2;background:#14283a;padding:4px 8px;border-radius:8px;font-size:13px}#when[hidden]{display:none}#when input{display:block;width:180px}
+#list{display:none}#stats{display:flex;justify-content:space-around;text-align:center;padding:6px}#stats[hidden]{display:none}#stats b{display:block;font-size:20px}
+#when{max-width:65%}#when input{display:block;width:100%;margin-top:4px}
 </style></head><body>
 <header>
 <div class="row"><input id="q" placeholder="Search a town or mountain"><button id="find">Search</button><button id="me" aria-label="Use my location">⌖</button><button id="menu" aria-label="Show or hide menu" aria-pressed="false">☰</button><button id="info" aria-label="How it works">ⓘ</button></div>
@@ -78,7 +80,7 @@ header label{font-size:13px}
 </header>
 <div id="map"></div>
 <div id="bottom"><div id="status" role="status">Tap the map to choose where you’re standing.</div>
-<ul id="list"></ul></div>
+<div id="stats" hidden></div><ul id="list"></ul></div>
 <div class="full" id="infoBox" hidden><button id="infoClose">Close</button>
 <h2>How it works</h2>
 <p><b>Terrain.</b> The app downloads elevation tiles for the area. Finer tiles are used within 3 km of you.</p>
@@ -90,7 +92,7 @@ header label{font-size:13px}
 <p><b>Panorama.</b> Satellite pixels are averaged over small mesh squares, placed on the terrain and faded with distance.</p>
 <p><b>AR.</b> Your location, compass and tilt sensors place each pin over the camera. Drag to correct the compass.</p>
 <p><b>Limits.</b> Trees, buildings, cloud and haze are not calculated. Don’t rely on this for navigation.</p></div>
-<div class="full" id="panoBox" hidden><button id="panoClose">Close</button><div id="when" hidden><span id="clock"></span><input type="range" id="hour" min="0" max="24" step="0.25" value="10"></div><div id="scroll"><div id="strip"></div></div></div>
+<div class="full" id="panoBox" hidden><button id="panoClose">Close</button><div id="when" hidden><input type="date" id="date"><input type="range" id="hour" min="0" max="23.75" step="0.25" value="22"><div id="clock"></div></div><div id="scroll"><div id="strip"></div></div></div>
 <div class="full" id="arBox" hidden><video id="cam" autoplay playsinline muted></video><canvas id="pins"></canvas><div id="tip"></div><button id="arClose">Close</button></div>
 <script>
 const $=id=>document.getElementById(id),RE=6371000,K=0.13,RAD=Math.PI/180;
@@ -103,7 +105,7 @@ function colour(deg){let i=1;while(i<STOPS.length-1&&deg>STOPS[i][0])i++;const[a
 function paint(){$('key').hidden=!$('angle').checked;if(overlay){overlay.setUrl(images[+$('angle').checked]);overlay.setOpacity($('angle').checked?.8:.5)}}
 $('angle').onchange=paint;
 const say=t=>$('status').textContent=t;
-function choose(ll,exact){document.body.classList.add('picked');document.body.classList.remove('ready');setTimeout(()=>map.invalidateSize(),50);gps=!!exact;view=null;spot=ll.wrap();if(pin)pin.remove();pin=L.circleMarker(ll,{radius:8,color:'#fff',fillColor:'#14283a',fillOpacity:1}).addTo(map);say('Spot chosen. Press “Show view”.')}
+function choose(ll,exact){$('stats').hidden=true;document.body.classList.add('picked');document.body.classList.remove('ready');setTimeout(()=>map.invalidateSize(),50);gps=!!exact;view=null;spot=ll.wrap();if(pin)pin.remove();pin=L.circleMarker(ll,{radius:8,color:'#fff',fillColor:'#14283a',fillOpacity:1}).addTo(map);say('Spot chosen. Press “Show view”.')}
 map.on('click',e=>choose(e.latlng));
 $('find').onclick=async()=>{
  const q=$('q').value.trim().replace(/^mt\.?\s+/i,'Mount ');if(!q)return say('Type a place name first.');
@@ -168,12 +170,14 @@ $('go').onclick=async()=>{
   const c=document.createElement('canvas');c.width=dem.w;c.height=dem.ht;const g=c.getContext('2d');g.fillStyle='#e4007c';
   const c2=document.createElement('canvas');c2.width=dem.w;c2.height=dem.ht;const g2=c2.getContext('2d');
   const rays=Math.min(6000,Math.ceil(2*Math.PI*R/dem.res));
+  let area=0,far=0;const sea=$('sea').checked;
   for(let i=0;i<rays;i++){let max=-Infinity;const b=i/rays*2*Math.PI;
-   for(let d=fine.res;d<=R;d=next(d)){const s=look(b,d);if(!s)break;const a=slope(s.h,h0,d);if(a>=max){max=a;g.fillRect(s.x,s.y,1.5,1.5);
+   for(let d=fine.res;d<=R;d=next(d)){const s=look(b,d);if(!s)break;const a=slope(s.h,h0,d);if(a>=max){max=a;far=Math.max(far,d);if(sea||s.h>0)area+=d*(d<3000?fine.res:dem.res);g.fillRect(s.x,s.y,1.5,1.5);
     const[e,n]=dem.grad(s.x,s.y),t=(h0-s.h)/d-d*(1-K)/(2*RE),sin=(e*Math.sin(b)+n*Math.cos(b)+t)/Math.sqrt((e*e+n*n+1)*(1+t*t));
     g2.fillStyle=colour(Math.asin(Math.max(0,Math.min(1,sin)))/RAD);g2.fillRect(s.x,s.y,1.5,1.5)}}}
   images=[c.toDataURL(),c2.toDataURL()];overlay=L.imageOverlay(images[0],dem.bounds).addTo(map);paint();
   map.fitBounds(L.latLng(lat,lng).toBounds(R*2));
+  $('stats').innerHTML=`<div><b>${Math.round(area*2*Math.PI/rays/1e6).toLocaleString()} km²</b>visible ${sea?'incl. ocean':'land'}</div><div><b>${(far/1000).toFixed(1)} km</b>furthest${far>R*.97?' (at range limit)':''}</div>`;$('stats').hidden=false;
   say(`Shaded ground is visible from ${Math.round(h0)} m. Finding peaks…`);
   view={dem,fine,ground:h0-Math.max(0,+$('eye').value),lat,lng,look,next,h0,R,first:fine.res,seen:[]};
   await peaks(dem,lat,lng,h0,R,id,look,next,fine);
@@ -246,7 +250,7 @@ $('best').onclick=async()=>{
   if(!top[0]||!top[0].a)throw Error('No visible area found. Try ticking “Count ocean” or moving the centre.');
   const best=top[0];
   choose(L.latLng(best.p));
-  $('result').textContent=`Best spot: ${best.p[0].toFixed(5)}, ${best.p[1].toFixed(5)}. About ${Math.round(best.a).toLocaleString()} km² visible ${sea?'including':'excluding'} ocean.`;
+  $('result').textContent=`Best spot: ${best.p[0].toFixed(5)}, ${best.p[1].toFixed(5)}.`;
   await $('go').onclick();
  }catch(e){say(e.message)}
  $('best').disabled=$('go').disabled=false;
@@ -275,7 +279,7 @@ async function panorama(night){
  const v=view;
  say('Loading satellite imagery…');
  const layers=[];for(const r of new Set([300,3000,10000,30000,v.R].map(r=>Math.min(r,v.R))))layers.push([r,await imagery(v.lat,v.lng,r)]);
- const TOP=Math.max(night?65:0,Math.ceil(Math.max(5,...v.seen.map(p=>p.a)))+22),S=Math.min(24,Math.floor(Math.sqrt(15e6/(360*(TOP+19))))),k=S/12;
+ const TOP=Math.max(night?90:0,Math.ceil(Math.max(5,...v.seen.map(p=>p.a)))+22),S=Math.min(24,Math.floor(Math.sqrt(15e6/(360*(TOP+19))))),k=S/12;
  const H=(TOP+18)*S,c=document.createElement('canvas');c.width=360*S;c.height=H+30*k;
  const t_=document.createElement('canvas');t_.width=c.width;t_.height=H;const tg=t_.getContext('2d');
  const g=c.getContext('2d'),y=a=>(TOP-a)*S,haze=[180,205,225];
@@ -294,11 +298,11 @@ async function panorama(night){
    let rgb;for(const[r,colour]of layers)if(d<=r&&(rgb=colour(ll,size)))break;
    rgb=rgb||[80,100,70];const t=.8*Math.sqrt(d/v.R),low=max===-90?H:y(max);
    tg.fillStyle=`rgb(${rgb.map((n,j)=>Math.round(n+(haze[j]-n)*t))})`;tg.fillRect(i*2,y(a),2,Math.max(0,low-y(a))+1);
-   if(gap){tg.fillStyle='rgba(10,25,40,.45)';tg.fillRect(i*2,low,2,k)}
+   if(gap){tg.fillStyle=night?'rgba(180,210,255,.85)':'rgba(10,25,40,.45)';tg.fillRect(i*2,low,2,k)}
    max=a;gap=false}
   if(i%200===199){say(`Drawing panorama: ${Math.round(i/cols*100)}%`);await new Promise(r=>setTimeout(r))}}
  const a=document.createElement('canvas');a.width=2880;a.height=(TOP+18)*8;a.getContext('2d').drawImage(t_,0,0,a.width,a.height);v.tex={a,TOP};
- if(night){g.clearRect(0,0,c.width,H);tg.globalCompositeOperation='source-atop';tg.fillStyle='rgba(3,8,22,.85)';tg.fillRect(0,0,c.width,H)}
+ if(night){g.clearRect(0,0,c.width,H);tg.globalCompositeOperation='source-atop';tg.fillStyle='rgba(18,30,62,.42)';tg.fillRect(0,0,c.width,H)}
  g.drawImage(t_,0,0);t_.width=0;
  await decorate(v,g,y,S,k,night);
  g.font=`${13*k}px system-ui`;const used=[];
@@ -426,24 +430,66 @@ async function decorate(v,g,y,S,k,night){
 }
 // bright stars: right ascension (h), declination (°), magnitude
 const STARS='6.75,-16.7,-1.5 6.4,-52.7,-.7 14.66,-60.8,-.3 14.26,19.2,0 18.62,38.8,0 5.28,46,.1 5.24,-8.2,.1 7.65,5.2,.4 1.63,-57.2,.5 5.92,7.4,.5 14.06,-60.4,.6 19.85,8.9,.8 12.44,-63.1,.8 4.6,16.5,.9 16.49,-26.4,1 13.42,-11.2,1 7.76,28,1.1 22.96,-29.6,1.2 20.69,45.3,1.25 12.8,-59.7,1.25 10.14,12,1.35 6.98,-29,1.5 12.52,-57.1,1.6 17.56,-37.1,1.6 5.42,6.3,1.6 5.6,-1.2,1.7 5.68,-1.9,1.8 5.53,-.3,2.2 9.22,-69.7,1.7 8.16,-47.3,1.8 8.38,-59.5,1.9 18.4,-34.4,1.85 17.62,-43,1.9 16.81,-69,1.9 20.43,-56.7,1.9 22.14,-47,1.7 12.25,-58.7,2.8 2.53,89.3,2 11.06,61.8,1.8 12.9,56,1.8 13.79,49.3,1.9 7.58,31.9,1.6 3.41,49.9,1.8 .44,-42.3,2.4 3.14,41,2.1'.split(' ').map(s=>s.split(',').map(Number));
-function when(){const d=new Date();d.setHours(12,0,0,0);return new Date(+d+$('hour').value*36e5)}
-function stars(){
- const t=when();$('clock').textContent=t.toLocaleString([], {weekday:'short',hour:'2-digit',minute:'2-digit'})+' (phone time)';
- const{w,h,TOP,url}=shown,c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d'),S=w/360;
- // sun height sets how dark the sky is
- const days=t/864e5+2440587.5-2451545,lst=((18.697374558+24.06570982441908*days+view.lng/15)%24+24)%24,lat=view.lat*RAD;
- const horiz=(ra,dec)=>{const H=(lst-ra)*15*RAD,D=dec*RAD;return[(Math.atan2(-Math.sin(H)*Math.cos(D),Math.sin(D)*Math.cos(lat)-Math.cos(D)*Math.sin(lat)*Math.cos(H))/RAD+360)%360,Math.asin(Math.sin(D)*Math.sin(lat)+Math.cos(D)*Math.cos(lat)*Math.cos(H))/RAD]};
- const L_=(280.46+.9856474*days)*RAD,M=(357.528+.9856003*days)*RAD,ecl=L_+(1.915*Math.sin(M))*RAD,eps=23.44*RAD;
- const sun=horiz(Math.atan2(Math.cos(eps)*Math.sin(ecl),Math.cos(ecl))/RAD/15,Math.asin(Math.sin(eps)*Math.sin(ecl))/RAD)[1];
- g.fillStyle=sun>0?'#8fbbe0':sun>-6?'#3b4a75':sun>-12?'#172344':'#060b1c';g.fillRect(0,0,w,h);
- if(sun<-4)for(const[ra,dec,m]of STARS){const[az,alt]=horiz(ra,dec);if(alt<0||alt>TOP)continue;g.fillStyle='#fff';g.beginPath();g.arc(az*S,(TOP-alt)*S,Math.max(.8,2.8-m*.8),0,7);g.fill()}
- c.toBlob(b=>{if(starUrl)URL.revokeObjectURL(starUrl);starUrl=URL.createObjectURL(b);const st=$('strip').style;st.backgroundImage=`url(${url}),url(${starUrl})`;st.backgroundSize=`${w}px ${h}px`});
+$('date').value=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+// time zone of the drop point
+const zones={};
+async function zone(v){const key=v.lat.toFixed(2)+v.lng.toFixed(2);if(key in zones)return zones[key];
+ try{const r=await(await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${v.lat}&longitude=${((v.lng+540)%360)-180}&timezone=auto`)).json();return zones[key]=r.timezone||null}catch{return null}}
+function instant(tz,lng){
+ const[Y,M,D]=$('date').value.split('-').map(Number),guess=Date.UTC(Y,M-1,D)+$('hour').value*36e5;
+ if(!tz)return guess-Math.round(lng/15)*36e5;
+ const p={};for(const x of new Intl.DateTimeFormat('en-US',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric'}).formatToParts(guess))p[x.type]=+x.value;
+ return guess-(Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute)-guess)}
+// orbital elements: a, e, incl, mean long, perihelion, node, then change per century
+const ORBITS={Mercury:[.387099,.205636,7.005,252.2503,77.4578,48.3308,0,.000019,-.0059,149472.6741,.1605,-.1253],
+Venus:[.723336,.006777,3.3947,181.9791,131.6025,76.6798,0,-.000041,-.0008,58517.8154,.0027,-.2777],
+Earth:[1.000003,.016711,0,100.4646,102.9377,0,0,-.000044,-.0129,35999.3724,.3233,0],
+Mars:[1.52371,.093394,1.8497,-4.5534,-23.9436,49.5595,.000018,.000079,-.0081,19140.3027,.4444,-.2926],
+Jupiter:[5.202887,.048386,1.3044,34.3964,14.7285,100.4739,-.000116,-.000133,-.0018,3034.7461,.2125,.2047],
+Saturn:[9.536676,.053862,2.486,49.9542,92.5989,113.6624,-.001251,-.00051,.0019,1222.4936,-.419,-.2887]};
+function helio(o,T){const[a,e,I,l,w,N]=o.slice(0,6).map((x,i)=>x+o[i+6]*T);
+ const M=(l-w)*RAD;let E=M;for(let i=0;i<6;i++)E=M+e*Math.sin(E);
+ const x=a*(Math.cos(E)-e),y=a*Math.sqrt(1-e*e)*Math.sin(E),p=(w-N)*RAD,n=N*RAD,i=I*RAD,{cos,sin}=Math;
+ const u=x*cos(p)-y*sin(p),q=x*sin(p)+y*cos(p);
+ return[u*cos(n)-q*sin(n)*cos(i),u*sin(n)+q*cos(n)*cos(i),q*sin(i)]}
+function sky(t,lat,lng){
+ const d=t/864e5+2440587.5-2451545,lst=((18.697374558+24.06570982441908*d+lng/15)%24+24)%24,P=lat*RAD,eps=23.44*RAD;
+ const horiz=(ra,dec)=>{const H=(lst-ra)*15*RAD,D=dec*RAD;return[(Math.atan2(-Math.sin(H)*Math.cos(D),Math.sin(D)*Math.cos(P)-Math.cos(D)*Math.sin(P)*Math.cos(H))/RAD+360)%360,Math.asin(Math.sin(D)*Math.sin(P)+Math.cos(D)*Math.cos(P)*Math.cos(H))/RAD]};
+ // from ecliptic longitude and latitude (radians)
+ const ecl=(l,b)=>horiz(Math.atan2(Math.sin(l)*Math.cos(eps)-Math.tan(b)*Math.sin(eps),Math.cos(l))/RAD/15,Math.asin(Math.sin(b)*Math.cos(eps)+Math.cos(b)*Math.sin(eps)*Math.sin(l))/RAD);
+ const earth=helio(ORBITS.Earth,d/36525),sunL=Math.atan2(-earth[1],-earth[0]),planets=[];
+ for(const name in ORBITS){if(name==='Earth')continue;const p=helio(ORBITS[name],d/36525).map((v,i)=>v-earth[i]);
+  planets.push([name,ecl(Math.atan2(p[1],p[0]),Math.atan2(p[2],Math.hypot(p[0],p[1])))])}
+ const Mm=(134.963+13.064993*d)*RAD,ml=(218.316+13.176396*d+6.289*Math.sin(Mm))*RAD,mb=5.128*Math.sin((93.272+13.22935*d)*RAD)*RAD;
+ const moon=ecl(ml,mb);moon[1]-=.95*Math.cos(moon[1]*RAD);
+ const lit=(1-Math.cos(mb)*Math.cos(ml-sunL))/2,age=((ml-sunL)/RAD%360+360)%360;
+ const phase=age<10||age>350?'New moon':age<80?'Waxing crescent':age<100?'First quarter':age<170?'Waxing gibbous':age<190?'Full moon':age<260?'Waning gibbous':age<280?'Last quarter':'Waning crescent';
+ return{horiz,sun:ecl(sunL,0),moon,planets,lit,phase}}
+let drawing=0;
+async function stars(){
+ const id=++drawing,v=view,{w,h,TOP,url}=shown;if(!v)return;
+ const tz=await zone(v);if(id!==drawing)return;
+ const t=instant(tz,v.lng),k=sky(t,v.lat,v.lng),c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d'),S=w/360,Y=a=>(TOP-a)*S,sun=k.sun[1];
+ const fill=g.createLinearGradient(0,Y(30),0,Y(0));fill.addColorStop(0,sun>0?'#6fa3d6':sun>-12?'#172344':'#060b1c');fill.addColorStop(1,sun>0?'#dcebf5':sun>-12?'#6b6f9c':'#263a66');
+ g.fillStyle=fill;g.fillRect(0,0,w,h);g.font='12px system-ui';
+ const dot=([az,alt],r,colour,name)=>{if(alt<0)return;g.fillStyle=colour;g.beginPath();g.arc(az*S,Y(alt),r,0,7);g.fill();if(name)g.fillText(name,az*S+r+3,Y(alt)+4)};
+ if(sun<-4){for(const[ra,dec,m]of STARS)dot(k.horiz(ra,dec),Math.max(.8,2.8-m*.8),'#fff');
+  for(const[name,p]of k.planets)dot(p,4,name==='Mars'?'#ff8a65':'#ffe9a8',name)}
+ const[maz,malt]=k.moon;if(malt>0){
+  // bright side points toward the sun
+  const da=(k.sun[0]-maz)*RAD,x=Math.cos(sun*RAD)*Math.sin(da),y=Math.cos(malt*RAD)*Math.sin(sun*RAD)-Math.sin(malt*RAD)*Math.cos(sun*RAD)*Math.cos(da),r=14;
+  g.save();g.translate(maz*S,Y(malt));g.rotate(Math.atan2(-y,x));g.fillStyle='#3a4258';g.beginPath();g.arc(0,0,r,0,7);g.fill();
+  g.fillStyle='#fdf6d8';g.beginPath();g.arc(0,0,r,-Math.PI/2,Math.PI/2);g.ellipse(0,0,r*Math.abs(1-2*k.lit),r,0,Math.PI/2,-Math.PI/2,k.lit<.5);g.fill();g.restore();
+  g.fillStyle='#fdf6d8';g.fillText('Moon',maz*S+18,Y(malt)+4)}
+ const where=([az,alt])=>alt<0?'below horizon':`${['N','NE','E','SE','S','SW','W','NW'][Math.round(az/45)%8]}, ${Math.round(alt)}° up`;
+ $('clock').innerHTML=`${new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',timeZone:tz||undefined})} ${tz||'(approx. local)'}<br>${k.phase}, ${Math.round(k.lit*100)}% lit<br>Moon: ${where(k.moon)}<br>${k.planets.map(([n,p])=>`${n}: ${where(p)}`).join('<br>')}`;
+ c.toBlob(b=>{if(id!==drawing)return;if(starUrl)URL.revokeObjectURL(starUrl);starUrl=URL.createObjectURL(b);const st=$('strip').style;st.backgroundImage=`url(${url}),url(${starUrl})`;st.backgroundSize=`${w}px ${h}px`});
 }
-$('hour').onchange=stars;
+$('hour').onchange=$('date').onchange=stars;
 // night map: satellite night lights plus mapped light sources
 async function nightMap(){
  nightLayers.clearLayers();if(!$('night').checked)return;
- L.tileLayer('https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png',{maxNativeZoom:8,maxZoom:18,opacity:.82,attribution:'Night lights: NASA'}).addTo(nightLayers);
+ L.tileLayer('https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png',{maxNativeZoom:8,maxZoom:18,opacity:.5,attribution:'Night lights: NASA'}).addTo(nightLayers);
  const v=view;if(!v)return;
  try{const list=await osm(v);if(v!==view||!$('night').checked)return;
   for(const l of lights(list))L.circleMarker([l.lat,l.lon],{radius:l.c==='#ffd27a'?1.5:3,stroke:false,fillColor:l.c,fillOpacity:1,interactive:false}).addTo(nightLayers)}catch{say('Mapped lights didn’t load. Toggle night mode to retry.')}
